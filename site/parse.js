@@ -78,7 +78,9 @@
     return steps;
   }
 
-  // --- Claude Code: same mapping as checkagent/live.py ---
+  // --- Claude Code: same mapping as checkagent/adapters/claude_code.py. The graphs' own rules above stay as they are ---
+  const ZERO = /(?<![\d.,])0 (?:failed|errors?)\b/gi;
+  const outputError = (txt) => hasError(String(txt || "").replace(ZERO, ""));   // "12 passed, 0 failed" is not an error
   function bashAction(cmd) {
     const first = String(cmd).trim().split("\n", 1)[0].trim();
     const last = first.split(/&&|;/).pop().trim();
@@ -121,7 +123,7 @@
           if (action) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
         } else if (b.type === "tool_result" && pending.has(b.tool_use_id)) {
           const s = pending.get(b.tool_use_id), txt = resultText(b.content);
-          s.error = !!b.is_error || hasError(txt);
+          s.error = !!b.is_error || outputError(txt);
           const m = txt.match(/\b(\d+) passed\b/), f = txt.match(/\b(\d+) failed\b/);
           if (s.action === "run_tests" && (m || f)) s.result = [f && `${f[1]} failed`, m && `${m[1]} passed`].filter(Boolean).join(", ");
         }

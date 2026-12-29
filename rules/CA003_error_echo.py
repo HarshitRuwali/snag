@@ -1,6 +1,4 @@
 """Hitting the same error over and over."""
-import re
-
 from checkagent.rules import name_files
 
 ID = "CA003"
@@ -10,8 +8,6 @@ FIX_HINT = "This error has come back 3 times. Change approach: read the tracebac
 NEEDS_ERROR = True          # fires only on a step that errored, so the hook can skip it after a clean one
 SPEAK_AT = (3, 5, 8)         # repeats at which to speak; in between the rule still fires, silently
 SPAN = 5                     # speak only if three repeats fall within this many steps (results/ca003_window.json)
-_CLEAN = re.compile(r"\b0 (?:failed|failures?|errors?)\b", re.I)
-_DIRTY = re.compile(r"\b[1-9]\d* (?:failed|failures?|errors?)\b", re.I)
 
 
 def streak(at):
@@ -46,7 +42,7 @@ def describe(steps):
     The signature is loose: No module named 'a' and No module named 'b' share one, and so do all bare
     "Traceback" lines. When the log has readable error lines, count only the ones that match. Fewer than
     3 means the agent is moving from error to error, not looping, so return False and stay silent.
-    The same goes for repeats spread over a long session, and for output like "0 failed".
+    The same goes for repeats spread over a long session.
     """
     from checkagent.adapters.base import same_error
     last = steps[-1]
@@ -54,8 +50,6 @@ def describe(steps):
     at = [i for i, s in enumerate(steps) if s.error and s.error_sig == last.error_sig]
     if any(getattr(s, "error_line", None) for s in steps):
         at = [i for i in at if line and same_error(steps[i].error_line) == same_error(line)]
-        if line and _CLEAN.search(line) and not _DIRTY.search(line):
-            return False
     at = streak(at)
     if len(at) < 3:
         return False

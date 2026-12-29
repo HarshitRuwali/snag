@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from ..grammar import ACTIONS, walk_actions
+from ..grammar import ACTIONS, has_error, walk_actions
 
 TYPE_CHECKING = False       # as in typing, without importing it
 if TYPE_CHECKING:
@@ -73,6 +73,15 @@ def state_keys(steps: list[Step]) -> list[str]:
     return walk_actions(tokens(steps))
 
 
+_ZERO = re.compile(r"(?<![\d.,])0 (?:failed|errors?)\b", re.I)
+
+
+def output_error(text: str) -> bool:
+    """The grammar's has_error, minus counts of zero ("12 passed, 0 failed"). For live agents' logs only:
+    the graphs were built with has_error, so the SWE-agent adapter keeps it."""
+    return has_error(_ZERO.sub("", text or ""))
+
+
 _ERR_LINE = re.compile(r"^\s*(?:E\s+)?([\w.]*(?:Error|Exception|Failure|Warning)\b.*)$", re.M)
 _ANY_ERR = re.compile(r"^.*(?:error|failed|not found|no such file|rejected|traceback).*$", re.M | re.I)
 
@@ -83,8 +92,8 @@ def _pick_error_line(text: str) -> str | None:
     m = _ERR_LINE.findall(text)
     if m:
         return m[-1].strip()
-    m2 = _ANY_ERR.search(text)
-    return m2.group(0).strip() if m2 else None
+    # "12 passed, 0 failed" is not what went wrong
+    return next((x.group(0).strip() for x in _ANY_ERR.finditer(text) if _ANY_ERR.search(_ZERO.sub("", x.group(0)))), None)
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")

@@ -22,8 +22,8 @@ from __future__ import annotations
 import json
 import re
 
-from ..grammar import _PYTHON, has_error, is_test_path
-from .base import Adapter, Step, error_line, error_signature, relative_target
+from ..grammar import _PYTHON, is_test_path
+from .base import Adapter, Step, error_line, error_signature, output_error, relative_target
 from .claude_code import bash_action
 
 TYPE_CHECKING = False
@@ -176,7 +176,7 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
             if looked:      # a file or a match that holds an error message is not an error; finding nothing isn't either
                 err = not r["ok"] and not (r["exit"] == 1 and not r["output"].strip())
             else:           # "pytest | tail" exits 0 whatever pytest did, so the text counts too
-                err = not r["ok"] or has_error(r["output"])
+                err = not r["ok"] or output_error(r["output"])
             sig, line = _why(r["output"], cwd) if err else (None, None)
             steps.append(Step(action=act, target=main_command(cmd)[:80], error=err, raw=cmd[:300], error_sig=sig,
                               error_line=line, command=cmd))
