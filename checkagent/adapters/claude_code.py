@@ -20,7 +20,8 @@ are skipped, as are subagent (sidechain) events and the agent's own
 mcp__checkagent calls (counted as checks).
 
 error = the tool_result has is_error, or its text shows a traceback, failing
-tests or another error the grammar recognises. Same rules as site/parse.js;
+tests or another error. A read or a search that worked is never an error, whatever
+the text says, and neither is a call the user declined. Same rules as site/parse.js;
 tests/test_adapters.py checks both agree on the bench transcripts.
 """
 from __future__ import annotations
@@ -54,6 +55,10 @@ def bash_action(cmd: str) -> str:
     if _SEARCH.match(last):
         return "search"
     return "other"
+
+
+# what Claude Code writes as the result when the user says no to a call, or stops it
+_DECLINED = re.compile(r"\s*(?:The user doesn't want to (?:proceed with this tool use|take this action)|\[Request interrupted by user)")
 
 
 def result_text(content) -> str:
@@ -134,7 +139,10 @@ def parse_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple
             elif b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
                 s = pending[b["tool_use_id"]]
                 txt = result_text(b.get("content"))
-                s.error = bool(b.get("is_error")) or output_error(txt)
+                if b.get("is_error"):
+                    s.error = not _DECLINED.match(txt)
+                else:       # a file or a match that holds an error message is not an error
+                    s.error = s.action not in ("view", "search") and output_error(txt)
                 s.error_sig = error_signature(txt) if s.error else None
                 s.error_line = error_line(txt, cwd) if s.error else None
     steps = [pending[i] for i in order]

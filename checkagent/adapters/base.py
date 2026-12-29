@@ -74,16 +74,17 @@ def state_keys(steps: list[Step]) -> list[str]:
 
 
 _ZERO = re.compile(r"(?<![\d.,])0 (?:failed|errors?)\b", re.I)
+_GO_FAIL = re.compile(r"^\s*--- FAIL: ", re.M)
 
 
 def output_error(text: str) -> bool:
-    """The grammar's has_error, minus counts of zero ("12 passed, 0 failed"). For live agents' logs only:
+    """The grammar's has_error, minus counts of zero ("12 passed, 0 failed"), plus Go's "--- FAIL: TestAdd". For live agents' logs only:
     the graphs were built with has_error, so the SWE-agent adapter keeps it."""
-    return has_error(_ZERO.sub("", text or ""))
+    return has_error(_ZERO.sub("", text or "")) or bool(_GO_FAIL.search(text or ""))
 
 
 _ERR_LINE = re.compile(r"^\s*(?:E\s+)?([\w.]*(?:Error|Exception|Failure|Warning)\b.*)$", re.M)
-_ANY_ERR = re.compile(r"^.*(?:error|failed|not found|no such file|rejected|traceback).*$", re.M | re.I)
+_ANY_ERR = re.compile(r"^.*(?:error|failed|not found|no such file|rejected|traceback|--- fail: ).*$", re.M | re.I)
 
 
 def _pick_error_line(text: str) -> str | None:

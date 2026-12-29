@@ -11,6 +11,7 @@ from the `item_completed` records, which hold what actually ran, and not from th
                       is an error, except looking for something that isn't there
   FileChange          one step per patch: create for new files, else edit or edit_test
   ImageView           view
+  (a call the user declined is not an error)
   end of session      submit
 
 A patch that doesn't match the file never becomes a FileChange. It shows only as
@@ -115,7 +116,8 @@ def read_records(lines) -> list[dict]:
                 out.append({"type": "start", "cwd": local_path(p.get("cwd") or "")})
         elif kind == "item_completed":
             it = p.get("item") or {}
-            t, rec = it.get("type"), {"id": it.get("id"), "ok": it.get("status") in (None, "completed")}
+            t, rec = it.get("type"), {"id": it.get("id"), "ok": it.get("status") in (None, "completed"),
+                                           "declined": it.get("status") == "declined"}
             if t == "UserMessage":
                 text = request_text("\n".join(c.get("text") or "" for c in it.get("content") or []))
                 if text:
@@ -173,7 +175,9 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
             cmd = r["command"]
             act = command_action(cmd)
             looked = act in ("view", "search")
-            if looked:      # a file or a match that holds an error message is not an error; finding nothing isn't either
+            if r.get("declined"):
+                err = False
+            elif looked:      # a file or a match that holds an error message is not an error; finding nothing isn't either
                 err = not r["ok"] and not (r["exit"] == 1 and not r["output"].strip())
             else:           # "pytest | tail" exits 0 whatever pytest did, so the text counts too
                 err = not r["ok"] or output_error(r["output"])
@@ -191,9 +195,10 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
                 else:
                     acts.setdefault("edit_test" if is_test_path(f) or rel in created else "edit", rel)
             act = next((a for a in ("edit", "edit_test", "create") if a in acts), "edit")   # one patch, one step
-            sig, line = (None, None) if r["ok"] else _why(r["output"].replace("apply_patch verification failed: ", ""), cwd)
+            err = not r["ok"] and not r.get("declined")
+            sig, line = (None, None) if not err else _why(r["output"].replace("apply_patch verification failed: ", ""), cwd)
             line = line and line.rstrip(":")
-            steps.append(Step(action=act, target=acts.get(act, ""), error=not r["ok"], error_sig=sig, error_line=line,
+            steps.append(Step(action=act, target=acts.get(act, ""), error=err, error_sig=sig, error_line=line,
                               raw=("apply_patch " + ", ".join(relative_target(f, cwd) for f in r["files"]))[:300]))
         elif t == "image":
             steps.append(Step(action="view", target=relative_target(r["path"], cwd), raw="view_image"))

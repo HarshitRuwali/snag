@@ -80,7 +80,9 @@
 
   // --- Claude Code: same mapping as checkagent/adapters/claude_code.py. The graphs' own rules above stay as they are ---
   const ZERO = /(?<![\d.,])0 (?:failed|errors?)\b/gi;
-  const outputError = (txt) => hasError(String(txt || "").replace(ZERO, ""));   // "12 passed, 0 failed" is not an error
+  const GO_FAIL = /^\s*--- FAIL: /m;
+  const outputError = (txt) => hasError(String(txt || "").replace(ZERO, "")) || GO_FAIL.test(txt || "");   // "12 passed, 0 failed" is not an error
+  const DECLINED = /^\s*(?:The user doesn't want to (?:proceed with this tool use|take this action)|\[Request interrupted by user)/;
   function bashAction(cmd) {
     const first = String(cmd).trim().split("\n", 1)[0].trim();
     const last = first.split(/&&|;/).pop().trim();
@@ -123,7 +125,8 @@
           if (action) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
         } else if (b.type === "tool_result" && pending.has(b.tool_use_id)) {
           const s = pending.get(b.tool_use_id), txt = resultText(b.content);
-          s.error = !!b.is_error || outputError(txt);
+          // a read or a search that worked is never an error, whatever the text says; neither is a call the user declined
+          s.error = b.is_error ? !DECLINED.test(txt) : !["view", "search"].includes(s.action) && outputError(txt);
           const m = txt.match(/\b(\d+) passed\b/), f = txt.match(/\b(\d+) failed\b/);
           if (s.action === "run_tests" && (m || f)) s.result = [f && `${f[1]} failed`, m && `${m[1]} passed`].filter(Boolean).join(", ");
         }
