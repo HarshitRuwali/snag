@@ -204,3 +204,64 @@ def test_test_files(path, test):
 def test_the_grammar_that_built_the_graphs_is_unchanged():
     from checkagent.grammar import Walker, has_error, is_test_path
     assert Walker().classify("npm test") == "other" and not is_test_path("src/a.test.js") and has_error("12 passed, 0 failed")
+
+
+# ---- 5. `report` and the live hook agree on what the same error is ----
+
+@pytest.fixture(scope="module")
+def report_hits(tmp_path_factory):
+    """What `report` says about CA003 in a saved session."""
+    lights, f = AtlasLights(), tmp_path_factory.mktemp("log") / "s.jsonl"
+
+    def hits(calls):
+        f.write_text("\n".join(map(json.dumps, log(*calls))), encoding="utf-8")
+        return run_report(f, lights, {"CA003"})["rules_hit"].get("CA003", [])
+    return hits
+
+
+def missing(module):
+    return bash("python a.py", f"Exit code 1\nTraceback (most recent call last):\n  File \"a.py\", line 1\nModuleNotFoundError: No module named '{module}'", True)
+
+
+def test_three_missing_modules_are_not_a_loop(report_hits):
+    calls = [missing(m) for m in ("yaml", "rich", "attrs")]
+    assert report_hits(calls) == [] and not loop(claude(*calls))
+    assert not loop(codex(*[("python a.py", c[2], 1) for c in calls]))
+
+
+def test_the_same_missing_module_is_a_loop(report_hits):
+    calls = [missing("yaml")] * 3
+    assert report_hits(calls) == [3] and loop(claude(*calls))
+
+
+def test_a_traceback_without_a_readable_error_matches_nothing(report_hits):
+    calls = [bash("python a.py", "Exit code 1\nTraceback (most recent call last):\n  File \"a.py\", line %d" % i, True) for i in range(3)]
+    assert report_hits(calls) == [] and not loop(claude(*calls))
+
+
+# ---- 2. fewer failing tests each run is progress ----
+
+def pytest_run(n):
+    return bash("pytest", f"Exit code 1\nE   AssertionError: bad total\n{n} failed, 20 passed in 1.2s", True)
+
+
+@pytest.mark.parametrize("counts,want", [
+    ((9, 6, 3), False), ((9, 6, 3, 1), False), ((3, 3, 3), True), ((3, 6, 9), True), ((9, 9, 9), True), ((9, 6, 6, 6), True),
+    ((9, 6, 9, 6), True), ((9, 9, 6), False)])          # going back and forth between 9 and 6 is a loop too
+def test_a_falling_count_is_not_a_loop(counts, want, report_hits):
+    calls = [pytest_run(n) for n in counts]
+    assert (len(calls) in report_hits(calls)) == want
+    assert loop(claude(*calls)) == want
+    assert loop(codex(*[("pytest", c[2], 1) for c in calls])) == want
+
+
+@pytest.mark.parametrize("text,n", [
+    ("9 failed, 3 passed in 1s", 9), ("2 failed, 1 error in 1s", 3), ("FAILED (failures=2, errors=1)", 3), ("FAILED (errors=1)", 1),
+    ("Test Suites: 1 failed, 1 total\nTests:       4 failed, 5 passed, 9 total", 4),
+    ("Test Files  1 failed (1)\n     Tests  2 failed | 3 passed (5)", 2),
+    ("test result: FAILED. 3 passed; 2 failed; 0 ignored", 2), ("Tests run: 5, Failures: 2, Errors: 1, Skipped: 0", 3),
+    ("--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/x (0.00s)\n--- FAIL: TestB (0.00s)\nFAIL", 2),
+    (" 3 pass\n 2 fail\nRan 5 tests", 2), ("5 passed", None), ("5 passed, 0 failed", None), ("ValueError: x", None)])
+def test_failing_test_counts(text, n):
+    from checkagent.adapters.base import fail_count
+    assert fail_count(text) == n

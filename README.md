@@ -199,7 +199,7 @@ Two of five [rules](rules/RESULTS.md) passed on held-out tasks. The table shows 
 
 | Pattern | Difference (95% CI) | Matched for run length (95% CI) |
 | --- | ---: | ---: |
-| CA003 · Same error at least three times | −21.9 (−26.2 to −17.5) | −20.0 (−24.5 to −15.1) |
+| CA003 · Same error at least three times | −22.5 (−27.1 to −18.0) | −20.6 (−25.1 to −15.6) |
 | CA001 · Two consecutive rejected or failed edits | −13.3 (−19.6 to −6.8) | −11.2 (−17.5 to −4.7) |
 
 The second comparison requires other runs to have lasted past the step where the rule first fired. Both intervals must fall below zero, with at least 50 hits across 10 tasks. Repeated reads, long searches, and unverified submissions did not pass. [Add a rule](CONTRIBUTING.md)

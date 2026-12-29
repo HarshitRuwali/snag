@@ -21,15 +21,25 @@ def streak(at):
     return at[i:]
 
 
-def detect(steps):
-    hits, seen = [], {}
+def repeats(steps):
+    """(step, the steps with the same error so far) for each error. When fewer tests fail than ever before
+    with this error, that is progress: the count starts again."""
+    seen, fewest = {}, {}
     for i, s in enumerate(steps):
         sig = getattr(s, "error_sig", None)
-        if s.error and sig:
-            seen[sig] = seen.get(sig, 0) + 1
-            if seen[sig] >= 3:
-                hits.append(i)
-    return hits
+        if not (s.error and sig):
+            continue
+        n = getattr(s, "fails", None)
+        if n and n < fewest.get(sig, n + 1):
+            if sig in fewest:
+                seen[sig] = []
+            fewest[sig] = n
+        seen.setdefault(sig, []).append(i)
+        yield i, seen[sig]
+
+
+def detect(steps):
+    return [i for i, at in repeats(steps) if len(at) >= 3]
 
 
 _SETUP = ("no module named", "command not found", "no such file or directory", "improperlyconfigured",
@@ -39,17 +49,13 @@ _SETUP = ("no module named", "command not found", "no such file or directory", "
 def describe(steps):
     """The loop in the agent's own terms: which error, how often, and what it already tried.
 
-    The signature is loose: No module named 'a' and No module named 'b' share one, and so do all bare
-    "Traceback" lines. When the log has readable error lines, count only the ones that match. Fewer than
-    3 means the agent is moving from error to error, not looping, so return False and stay silent.
-    The same goes for repeats spread over a long session.
+    Repeats spread over a long session are usually separate problems: return False and stay silent.
     """
-    from checkagent.adapters.base import same_error
     last = steps[-1]
     line = getattr(last, "error_line", None)
-    at = [i for i, s in enumerate(steps) if s.error and s.error_sig == last.error_sig]
-    if any(getattr(s, "error_line", None) for s in steps):
-        at = [i for i in at if line and same_error(steps[i].error_line) == same_error(line)]
+    at = []
+    for _, at in repeats(steps):
+        pass
     at = streak(at)
     if len(at) < 3:
         return False
@@ -73,4 +79,4 @@ def describe(steps):
         say.append("next: don't repeat those. re-read the line that fails, then try a different fix")
     else:
         say.append("next: re-read the line that fails, then change something before you run it again")
-    return {"say": say, "count": len(at), "due": len(at) in SPEAK_AT, "key": f"{last.error_sig}:{same_error(line)}"}
+    return {"say": say, "count": len(at), "due": len(at) in SPEAK_AT, "key": last.error_sig}

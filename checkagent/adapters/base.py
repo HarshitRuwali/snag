@@ -11,10 +11,10 @@ reads only `Step`s, so supporting a new agent means writing one adapter.
                rejected edit, tool error)
     raw        a short excerpt of the command or tool call, for display only
     tokens     tokens the agent spent on this step, if the log records them
-    error_sig  a short stable hash of the error line (same error -> same sig),
-               used by rules such as CA003 error echo; None when no error
-    error_line the same error line, readable: shortened, no absolute paths.
-               For messages only, never for matching
+    error_sig  a short stable hash of error_line (same error -> same sig), used by
+               rules such as CA003 error echo; None when no error could be named
+    error_line the line that names the error, readable: shortened, no absolute paths
+    fails      how many tests failed, when the output says
     command    the whole shell command, when the step ran one. `raw` is cut short
                and can hold more than the command (Claude Code's description)
 """
@@ -31,11 +31,11 @@ if TYPE_CHECKING:
 
 class Step:
     def __init__(self, action: str, target: str = "", error: bool = False, raw: str = "", tokens: int | None = None,
-                 error_sig: str | None = None, error_line: str | None = None, command: str = ""):
+                 error_sig: str | None = None, error_line: str | None = None, command: str = "", fails: int | None = None):
         if action not in ACTIONS:
             raise ValueError(f"unknown action {action!r}")
         self.action, self.target, self.error, self.raw, self.tokens = action, target, error, raw, tokens
-        self.error_sig, self.error_line, self.command = error_sig, error_line, command
+        self.error_sig, self.error_line, self.command, self.fails = error_sig, error_line, command, fails
 
     def __eq__(self, other):
         return vars(self) == vars(other) if isinstance(other, Step) else NotImplemented
@@ -83,6 +83,18 @@ def output_error(text: str) -> bool:
     return has_error(_ZERO.sub("", text or "")) or bool(_GO_FAIL.search(text or ""))
 
 
+_FAILS = re.compile(r"\b(\d+) (?:failed|failing|fail|errors?)\b|\b(?:failures|errors)[=:] ?(\d+)", re.I)
+
+
+def fail_count(text: str) -> int | None:
+    """How many tests failed, from the last summary line that has failures. Go prints none: count its failed tests."""
+    for line in reversed((text or "").splitlines()):
+        n = sum(int(a or b) for a, b in _FAILS.findall(line))
+        if n:
+            return n
+    return len(re.findall(r"^--- FAIL: ", text or "", re.M)) or None
+
+
 _ERR_LINE = re.compile(r"^\s*(?:E\s+)?([\w.]*(?:Error|Exception|Failure|Warning)\b.*)$", re.M)
 _ANY_ERR = re.compile(r"^.*(?:error|failed|not found|no such file|rejected|traceback|--- fail: ).*$", re.M | re.I)
 
@@ -106,7 +118,7 @@ _ABS_PATH = (        # compiled on first use (re caches it): most hook calls hav
 
 
 def error_line(text: str, root: str | None = None, limit: int = 110) -> str | None:
-    """The line error_signature hashes, for showing to the agent.
+    """The line that names the error: shown to the agent, and what error_signature hashes.
 
     Paths under `root` become repo-relative; any other absolute path is cut to the file name.
     """
@@ -135,28 +147,18 @@ def error_line(text: str, root: str | None = None, limit: int = 110) -> str | No
 
 
 def same_error(line: str | None) -> str:
-    """Key for "is this really the same error": keeps names and quoted values, ignores numbers and addresses.
-    error_signature is looser (it blanks quoted values), so No module named 'a' and 'b' share a signature."""
+    """What makes two errors the same: names and quoted values count, numbers and addresses don't."""
     return re.sub(r"0x[0-9a-f]+|\d+", "#", (line or "").lower())
 
 
-def error_signature(text: str) -> str | None:
-    """Stable short hash of the most specific error line in an output.
-
-    The last `SomethingError: ...` line wins (the exception a traceback ends
-    with); otherwise the first line mentioning an error. Numbers, paths and
-    quoted values are blanked so the same failure maps to the same signature.
-    """
-    line = _pick_error_line(text)
-    if line is None:
+def error_signature(text: str, root: str | None = None) -> str | None:
+    """Stable short hash of error_line, the one definition of "the same error": `report`, the live hook and
+    `rules eval` all match on it. No module named 'a' and No module named 'b' are two errors."""
+    line = error_line(text, root)
+    if not line:
         return None
-    s = line.lower()
-    s = re.sub(r"(?:[a-z]:)?[\\/][\w.\\/-]+", "<path>", s)
-    s = re.sub(r"'[^']*'|\"[^\"]*\"", "<v>", s)
-    s = re.sub(r"\d+", "#", s)
-    s = re.sub(r"\s+", " ", s)[:160]
     import hashlib
-    return hashlib.sha1(s.encode()).hexdigest()[:10]
+    return hashlib.sha1(same_error(line).encode()).hexdigest()[:10]
 
 
 def relative_target(path: str, root: str | None = None) -> str:

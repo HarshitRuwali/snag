@@ -21,14 +21,7 @@ def main():
     ca003 = next(r for r in load_rules() if r.ID == "CA003")
 
     def close(steps):
-        seen, hits = {}, []
-        for i, s in enumerate(steps):
-            if s.error and s.error_sig:
-                at = seen.setdefault(s.error_sig, [])
-                at.append(i)
-                if len(ca003.streak(at)) >= 3:
-                    hits.append(i)
-        return hits
+        return [i for i, at in ca003.repeats(steps) if len(ca003.streak(at)) >= 3]
 
     def spread(steps):
         """What the live warning no longer says: CA003 fires, but never with three repeats close together."""

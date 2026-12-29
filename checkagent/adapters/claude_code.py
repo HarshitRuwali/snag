@@ -31,7 +31,7 @@ import os
 import re
 
 from ..grammar import _PYTHON, _SEARCH, _TEST_RUNNER, _VIEW, is_test_path
-from .base import Adapter, Step, error_line, error_signature, output_error, relative_target
+from .base import Adapter, Step, error_line, error_signature, fail_count, output_error, relative_target
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -174,8 +174,9 @@ def parse_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple
                     s.error = not _DECLINED.match(txt)
                 else:       # a file or a match that holds an error message is not an error
                     s.error = s.action not in ("view", "search") and output_error(txt)
-                s.error_sig = error_signature(txt) if s.error else None
+                s.error_sig = error_signature(txt, cwd) if s.error else None
                 s.error_line = error_line(txt, cwd) if s.error else None
+                s.fails = fail_count(txt) if s.error else None
     steps = [pending[i] for i in order]
     if end_with_submit:
         steps.append(Step(action="submit", raw="(end of session)"))

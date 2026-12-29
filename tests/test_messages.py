@@ -64,8 +64,7 @@ def test_missing_pieces_are_left_out():
 def test_different_errors_behind_one_traceback_line_are_not_a_loop():
     tb = "Traceback (most recent call last):\n  File \"a.py\"\n"
     run = [S("run_repro!", line=tb + x) for x in ("pkg.Improper: a", "pkg.Missing: b", "pkg.Broken: c")]
-    assert len({s.error_sig for s in run}) == 1
-    assert not next(h for h in fire(run) if h["id"] == "CA003")["active"]
+    assert not any(h["id"] == "CA003" for h in fire(run))
 
 
 def test_rejected_edits_name_the_file():
@@ -107,8 +106,7 @@ def test_hook_speaks_at_3_5_and_8(tmp_path, monkeypatch):
 
 def test_different_names_are_different_errors():
     mods = [S("run_repro!", line=f"ModuleNotFoundError: No module named '{m}'") for m in "abc"]
-    assert len({s.error_sig for s in mods}) == 1                                # one signature
-    assert "same error" not in compact_check(check_steps(mods))                 # but no loop
+    assert "same error" not in compact_check(check_steps(mods))
     back = mods + [mods[2], mods[2]]
     assert "same error 3 times: ModuleNotFoundError: No module named 'c'" in compact_check(check_steps(back))
     nums = [S("run_repro!", line=f"IndexError: index {i} is out of range") for i in range(3)]
@@ -260,10 +258,10 @@ def test_loop_metric():
     assert m.loop([e, f, e, ok, e, ok]) == (False, 0)
     assert m.loop([e, e, e, f, f, f, e, f]) == (True, 1)             # follows the first loop
     mods = [S("run_repro!", line=f"ModuleNotFoundError: No module named '{x}'") for x in "abc"]
-    assert m.loop([*mods, ok]) == (False, 0) and m.loop([*mods, ok], m._exact) is None
+    assert m.loop([*mods, ok]) is None
     from checkagent.rules import load_runs
     r = m.summary([x["step_objs"] for x in load_runs() if x["split"] == "train"])
-    assert (r["reached"], round(100 * r["hit_again_rate"]), round(r["mean_more_times"], 1)) == (5905, 71, 7.8)
+    assert (r["reached"], round(100 * r["hit_again_rate"]), round(r["mean_more_times"], 1)) == (5576, 72, 8.1)
 
 
 def test_repeats_must_come_close_together():
