@@ -16,18 +16,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from checkagent.adapters.base import error_keys  # noqa: E402
 
 
 def loop(steps) -> tuple[bool, int] | None:
     """(hit it again, how many more times) after the third time, or None if there was no loop with steps left."""
     n: dict = {}
     for i, s in enumerate(steps):
-        if s.error and s.error_sig:
-            k = s.error_sig
+        for k in error_keys(s):
             n[k] = n.get(k, 0) + 1
             if n[k] == 3:
                 rest = steps[i + 1:]
-                more = sum(1 for x in rest if x.error and x.error_sig == k)
+                more = sum(1 for x in rest if k in error_keys(x))
                 return (more > 0, more) if rest else None
     return None
 

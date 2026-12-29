@@ -7,39 +7,43 @@ SUMMARY = "the same error signature 3 or more times"
 FIX_HINT = "This error has come back 3 times. Change approach: read the traceback's last frame and fix that, or revert."
 NEEDS_ERROR = True          # fires only on a step that errored, so the hook can skip it after a clean one
 SPEAK_AT = (3, 5, 8)         # repeats at which to speak; in between the rule still fires, silently
-SPAN = 5                     # speak only if three repeats fall within this many steps (results/ca003_window.json)
+SPAN = 5                     # speak only if three repeats fall within this many steps, reads and searches aside (results/ca003_window.json)
 
 
-def streak(at):
-    """The newest repeats that came close together: every three in a row within SPAN steps."""
+def streak(steps, at):
+    """The newest repeats that came close together: every three in a row within SPAN steps.
+    Reading and searching between two tries is part of the same try, so those steps are not counted."""
+    def apart(a, b):
+        return sum(1 for j in range(at[a] + 1, at[b] + 1) if steps[j].action not in ("view", "search") or j in at)
     i = len(at) - 1
-    if i < 2 or at[i] - at[i - 2] > SPAN:
+    if i < 2 or apart(i - 2, i) > SPAN:
         return at[-1:]
     i -= 2
-    while i > 0 and at[i + 1] - at[i - 1] <= SPAN:
+    while i > 0 and apart(i - 1, i + 1) <= SPAN:
         i -= 1
     return at[i:]
 
 
 def repeats(steps):
-    """(step, the steps with the same error so far) for each error. When fewer tests fail than ever before
-    with this error, that is progress: the count starts again."""
+    """For each error: (step, {what repeats: the steps it was seen at}). When fewer tests fail than ever
+    before with this error, that is progress: the count starts again."""
+    from checkagent.adapters.base import error_keys
     seen, fewest = {}, {}
     for i, s in enumerate(steps):
-        sig = getattr(s, "error_sig", None)
-        if not (s.error and sig):
-            continue
+        keys = error_keys(s)
         n = getattr(s, "fails", None)
-        if n and n < fewest.get(sig, n + 1):
-            if sig in fewest:
-                seen[sig] = []
-            fewest[sig] = n
-        seen.setdefault(sig, []).append(i)
-        yield i, seen[sig]
+        for k in keys:
+            if n and n < fewest.get(k, n + 1):
+                if k in fewest:
+                    seen[k] = []
+                fewest[k] = n
+            seen.setdefault(k, []).append(i)
+        if keys:
+            yield i, {k: seen[k] for k in keys}
 
 
 def detect(steps):
-    return [i for i, at in repeats(steps) if len(at) >= 3]
+    return [i for i, found in repeats(steps) if any(len(at) >= 3 for at in found.values())]
 
 
 _SETUP = ("no module named", "command not found", "no such file or directory", "improperlyconfigured",
@@ -53,12 +57,14 @@ def describe(steps):
     """
     last = steps[-1]
     line = getattr(last, "error_line", None)
-    at = []
-    for _, at in repeats(steps):
+    found = {}
+    for _, found in repeats(steps):
         pass
-    at = streak(at)
+    key, at = max(((k, streak(steps, a)) for k, a in found.items()), key=lambda x: len(x[1]), default=(None, []))
     if len(at) < 3:
         return False
+    if not line and key[1]:
+        line = f"{key[1]} failed"
     say = [f"same error {len(at)} times" + (f": {line}" if line else "")]
     since = steps[at[0]:]
     tries = [s for s in since if s.action in ("edit", "edit_test")]
@@ -79,4 +85,4 @@ def describe(steps):
         say.append("next: don't repeat those. re-read the line that fails, then try a different fix")
     else:
         say.append("next: re-read the line that fails, then change something before you run it again")
-    return {"say": say, "count": len(at), "due": len(at) in SPEAK_AT, "key": last.error_sig}
+    return {"say": say, "count": len(at), "due": len(at) in SPEAK_AT, "key": "|".join(x or "" for x in key)}

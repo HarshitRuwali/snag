@@ -24,7 +24,8 @@ import json
 import re
 
 from ..grammar import _PYTHON
-from .base import Adapter, Step, error_line, error_signature, fail_count, output_error, relative_target
+from .base import (Adapter, Step, error_line, error_signature, fail_count, failed_tests, output_error, relative_target,
+                   says_only_that_it_failed)
 from .claude_code import bare, bash_action, is_test_file
 
 TYPE_CHECKING = False
@@ -159,7 +160,7 @@ def _why(text: str, cwd: str | None) -> tuple[str | None, str | None]:
     if line:
         return error_signature(text, cwd), line
     first = next((x.strip() for x in text.splitlines() if x.strip()), "")
-    if not first:
+    if not first or says_only_that_it_failed(text):
         return None, None
     return error_signature("error: " + first, cwd), (error_line("error: " + first, cwd) or "")[7:] or None
 
@@ -182,7 +183,8 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
                 err = not r["ok"] or output_error(r["output"])
             sig, line = _why(r["output"], cwd) if err else (None, None)
             steps.append(Step(action=act, target=main_command(cmd)[:80], error=err, raw=cmd[:300], error_sig=sig,
-                              error_line=line, command=cmd, fails=fail_count(r["output"]) if err else None))
+                              error_line=line, command=cmd, fails=fail_count(r["output"]) if err else None,
+                              failed_tests=failed_tests(r["output"]) if err else ()))
         elif t == "patch":
             acts = {}
             for f, kind in r["files"].items():

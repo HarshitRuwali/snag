@@ -19,7 +19,7 @@ import shlex
 from pathlib import Path
 
 from ..grammar import Walker, extract_command
-from .base import Adapter, Step, error_line, error_signature, fail_count, relative_target
+from .base import Adapter, Step, error_line, error_signature, fail_count, failed_tests, relative_target
 
 
 def _args(first_line: str) -> list[str]:
@@ -91,7 +91,7 @@ def steps_from_pairs(pairs) -> list[Step]:
         out.append(Step(action=action, target=_target(action, first, open_before), error=err,
                         raw=cmd[:300], tokens=None, error_sig=error_signature(obs) if err else None,
                         error_line=error_line(obs) if err else None, command=cmd,
-                        fails=fail_count(obs) if err else None))
+                        fails=fail_count(obs) if err else None, failed_tests=failed_tests(obs) if err else ()))
     return out
 
 

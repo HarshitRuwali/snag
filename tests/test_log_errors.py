@@ -98,7 +98,7 @@ GO = "=== RUN   TestAdd\n--- FAIL: TestAdd (0.0%ds)\n    add_test.go:9: got 3, w
 
 def test_the_same_go_failure_three_times_is_a_loop():
     steps = claude(*[bash("go test ./...", "Exit code 1\n" + GO % (i, i), True) for i in range(3)])
-    assert steps[0].error_line == "--- FAIL: TestAdd (0.00s)" and loop(steps)
+    assert steps[0].failed_tests == ("TestAdd",) and loop(steps)
     assert loop(codex(*[("go test ./...", GO % (i, i), 1) for i in range(3)]))
 
 

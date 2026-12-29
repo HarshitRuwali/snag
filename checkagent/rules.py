@@ -94,8 +94,8 @@ def load_runs(path: Path = PATHS) -> list[dict]:
     from .adapters.base import Step
     rows = pq.read_table(path).to_pylist()
     for r in rows:
-        r["step_objs"] = [Step(action=t.rstrip("!"), error=t.endswith("!"), target=tg, error_sig=sig or None, fails=n or None)
-                          for t, tg, sig, n in zip(r["steps"], r["targets"], r["error_sigs"], r["fails"])]
+        r["step_objs"] = [Step(action=t.rstrip("!"), error=t.endswith("!"), target=tg, error_sig=sig or None, fails=n or None, failed_tests=tuple(ts))
+                          for t, tg, sig, n, ts in zip(r["steps"], r["targets"], r["error_sigs"], r["fails"], r["failed_tests"])]
     return rows
 
 

@@ -78,7 +78,7 @@ python -m checkagent install claude-code --dry-run
 python -m checkagent install claude-code
 ```
 
-The default installer adds a hook to `~/.claude/settings.json` or the directory set by `CLAUDE_CONFIG_DIR`. It needs Claude Code 2.1.139 or newer. The hook speaks only when one of the two [proven rules](#which-patterns-held-up) fires: the same error three times within five steps (CA003), or two edits in a row that were rejected or failed (CA001). It never gives odds. For those, use `check` or ask `check_me`. It requires no extra tool call from the agent. Running the installer again upgrades an older install, and `--uninstall` removes it.
+The default installer adds a hook to `~/.claude/settings.json` or the directory set by `CLAUDE_CONFIG_DIR`. It needs Claude Code 2.1.139 or newer. The hook speaks only when one of the two [proven rules](#which-patterns-held-up) fires: the same error three times within five steps, not counting reads and searches (CA003), or two edits in a row that were rejected or failed (CA001). It never gives odds. For those, use `check` or ask `check_me`. It requires no extra tool call from the agent. Running the installer again upgrades an older install, and `--uninstall` removes it.
 
 The hook listens to three events: `PostToolUse` for calls that succeeded, `PostToolUseFailure` for calls that failed, and `PostToolBatch` for calls rejected before they ran, such as an edit whose text isn't in the file.
 
@@ -199,7 +199,7 @@ Two of five [rules](rules/RESULTS.md) passed on held-out tasks. The table shows 
 
 | Pattern | Difference (95% CI) | Matched for run length (95% CI) |
 | --- | ---: | ---: |
-| CA003 · Same error at least three times | −22.5 (−27.1 to −18.0) | −20.6 (−25.1 to −15.6) |
+| CA003 · Same error at least three times | −25.0 (−30.2 to −19.3) | −21.1 (−26.8 to −15.0) |
 | CA001 · Two consecutive rejected or failed edits | −13.3 (−19.6 to −6.8) | −11.2 (−17.5 to −4.7) |
 
 The second comparison requires other runs to have lasted past the step where the rule first fired. Both intervals must fall below zero, with at least 50 hits across 10 tasks. Repeated reads, long searches, and unverified submissions did not pass. [Add a rule](CONTRIBUTING.md)

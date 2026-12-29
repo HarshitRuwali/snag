@@ -8,7 +8,7 @@ Effect = resolve rate of runs that hit the rule minus runs of the **same task** 
 |---|---|---|---|---|---|---|---|
 | CA001 edit-reject spiral | **passed** | -13.3 (-19.6 to -6.8) | -11.2 (-17.5 to -4.7) | 1032 runs, 116 tasks | -11.4 (-13.8 to -9.0) | 19.1% | 16.6% of all steps |
 | CA002 read loop | **unproven** | -5.4 (-13.3 to +1.6) | -0.6 (-7.9 to +6.6) | 445 runs, 84 tasks | -2.5 (-6.2 to +1.2) | 7.2% | 6.1% of all steps |
-| CA003 error echo | **passed** | -22.5 (-27.1 to -18.0) | -20.6 (-25.1 to -15.6) | 1290 runs, 120 tasks | -18.6 (-21.2 to -16.1) | 24.4% | 25.7% of all steps |
+| CA003 error echo | **passed** | -25.0 (-30.2 to -19.3) | -21.1 (-26.8 to -15.0) | 1104 runs, 119 tasks | -21.4 (-24.3 to -18.6) | 20.0% | 22.7% of all steps |
 | CA004 search spiral | **unproven** | -2.3 (-6.7 to +2.1) | -0.9 (-5.1 to +3.6) | 1548 runs, 117 tasks | -0.8 (-3.3 to +1.6) | 29.0% | 24.6% of all steps |
 | CA005 unverified submit | **unproven** | +8.1 (+3.4 to +13.1) | +8.7 (+3.4 to +13.7) | 1753 runs, 105 tasks | +7.2 (+4.8 to +9.6) | 30.0% | 0.0% of all steps |
 

@@ -261,7 +261,7 @@ def test_loop_metric():
     assert m.loop([*mods, ok]) is None
     from checkagent.rules import load_runs
     r = m.summary([x["step_objs"] for x in load_runs() if x["split"] == "train"])
-    assert (r["reached"], round(100 * r["hit_again_rate"]), round(r["mean_more_times"], 1)) == (5576, 72, 8.1)
+    assert (r["reached"], round(100 * r["hit_again_rate"]), round(r["mean_more_times"], 1)) == (4566, 68, 8.3)
 
 
 def test_repeats_must_come_close_together():
@@ -271,12 +271,12 @@ def test_repeats_must_come_close_together():
     def said(*gaps):
         run = [bad]
         for g in gaps:
-            run += [S("view", "a.py")] * (g - 1) + [bad]
+            run += [S("other")] * (g - 1) + [bad]
         return "same error" in compact_check(check_steps(run))
     assert said(1, 1) and said(1, 2) and said(2, 3)
     assert not said(6, 2) and not said(1, 54) and not said(66, 29) and not said(537, 42)
     assert said(200, 1, 1)                      # an old hit doesn't hide a new loop
-    run = [bad] + [S("view", "a.py")] * 200 + [bad, bad, bad]
+    run = [bad] + [S("other")] * 200 + [bad, bad, bad]
     assert "same error 3 times" in compact_check(check_steps(run))       # and isn't counted in it
 
 
@@ -284,4 +284,5 @@ def test_a_clean_summary_is_not_an_error():
     def said(line):
         return "same error" in compact_check(check_steps([S("run_repro!", line=line)] * 3))
     assert not said("0 errors, 5 warnings") and not said("24 passed, 0 failed")
-    assert said("2 failed, 0 errors") and said("10 errors")
+    assert not said("2 failed, 0 errors") and not said("10 errors")       # errors, but none of them named
+    assert said("2 failed, 0 errors\nTypeError: bad date")

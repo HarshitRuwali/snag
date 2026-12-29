@@ -1,6 +1,7 @@
 """Does CA003 still mean trouble when the three repeats must be close together?
 
-Live, Snag speaks only when three repeats of an error fall within SPAN steps. CA003 itself counts
+Live, Snag speaks only when three repeats of an error fall within SPAN steps, not
+counting reads and searches. CA003 itself counts
 repeats over the whole run, and its published numbers don't change. This runs the closer version
 through the same evidence gate. SPAN was picked from 20 labelled hits in one user's Claude Code and
 Codex sessions, not from this data.
@@ -21,7 +22,7 @@ def main():
     ca003 = next(r for r in load_rules() if r.ID == "CA003")
 
     def close(steps):
-        return [i for i, at in ca003.repeats(steps) if len(ca003.streak(at)) >= 3]
+        return [i for i, found in ca003.repeats(steps) if any(len(ca003.streak(steps, at)) >= 3 for at in found.values())]
 
     def spread(steps):
         """What the live warning no longer says: CA003 fires, but never with three repeats close together."""
