@@ -265,3 +265,35 @@ def test_a_falling_count_is_not_a_loop(counts, want, report_hits):
 def test_failing_test_counts(text, n):
     from checkagent.adapters.base import fail_count
     assert fail_count(text) == n
+
+
+# ---- an edit that worked is not an error, whatever the file says ----
+
+SHOWN = ("The file /r/parse.py has been updated. Here's the result of running `cat -n` on a snippet:\n"
+         "     1\ttry:\n     2\t    run()\n     3\texcept SyntaxError:\n     4\t    print('2 failed')\n")
+EDITS = [("Edit", {"file_path": "/r/parse.py", "old_string": "a", "new_string": "b"}),
+         ("MultiEdit", {"file_path": "/r/parse.py", "edits": []}),
+         ("Write", {"file_path": "/r/parse.py", "content": "except SyntaxError: pass"}),
+         ("NotebookEdit", {"notebook_path": "/r/a.ipynb", "new_source": "SyntaxError"}),
+         ("Edit", {"file_path": "/r/tests/test_a.py", "old_string": "a", "new_string": "b"})]
+
+
+@pytest.mark.parametrize("name,inp", EDITS)
+def test_a_successful_edit_is_never_an_error(name, inp):
+    steps = claude((name, inp, SHOWN, False), (name, inp, SHOWN, False))
+    assert not any(s.error or s.error_sig for s in steps) and fire(steps) == []        # CA001 stays quiet
+
+
+@pytest.mark.parametrize("name,inp", EDITS)
+def test_a_rejected_edit_still_is(name, inp):
+    no = "<tool_use_error>String to replace not found in file.\nString: except SyntaxError</tool_use_error>"
+    steps = claude(("Read", {"file_path": inp.get("file_path", "")}, "", False), (name, inp, no, True), (name, inp, no, True))
+    assert steps[1].error and steps[2].error
+    assert [h["id"] for h in fire(steps)] == ["CA001"]
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_codex_patches(ok):
+    patch = {"type": "patch", "ok": ok, "files": {"/r/parse.py": "update"}, "output": SHOWN if ok else "Failed to find expected lines in /r/parse.py"}
+    steps = to_steps([patch, patch], end_with_submit=False)
+    assert [s.error for s in steps] == [not ok] * 2 and [h["id"] for h in fire(steps)] == ([] if ok else ["CA001"])

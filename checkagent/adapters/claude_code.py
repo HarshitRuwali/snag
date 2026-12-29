@@ -20,8 +20,8 @@ are skipped, as are subagent (sidechain) events and the agent's own
 mcp__checkagent calls (counted as checks).
 
 error = the tool_result has is_error, or its text shows a traceback, failing
-tests or another error. A read or a search that worked is never an error, whatever
-the text says, and neither is a call the user declined. Same rules as site/parse.js;
+tests or another error. A read, a search or an edit that worked is never an error,
+whatever the text says, and neither is a call the user declined. Same rules as site/parse.js;
 tests/test_adapters.py checks both agree on the bench transcripts.
 """
 from __future__ import annotations
@@ -172,8 +172,8 @@ def parse_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple
                 txt = result_text(b.get("content"))
                 if b.get("is_error"):
                     s.error = not _DECLINED.match(txt)
-                else:       # a file or a match that holds an error message is not an error
-                    s.error = s.action not in ("view", "search") and output_error(txt)
+                else:       # a read, a search or an edit that worked can show an error message; only a command can hide one
+                    s.error = s.action not in ("view", "search", "create", "edit", "edit_test") and output_error(txt)
                 s.error_sig = error_signature(txt, cwd) if s.error else None
                 s.error_line = error_line(txt, cwd) if s.error else None
                 s.fails = fail_count(txt) if s.error else None

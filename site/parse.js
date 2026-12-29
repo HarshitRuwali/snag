@@ -144,8 +144,8 @@
           if (action) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
         } else if (b.type === "tool_result" && pending.has(b.tool_use_id)) {
           const s = pending.get(b.tool_use_id), txt = resultText(b.content);
-          // a read or a search that worked is never an error, whatever the text says; neither is a call the user declined
-          s.error = b.is_error ? !DECLINED.test(txt) : !["view", "search"].includes(s.action) && outputError(txt);
+          // a read, a search or an edit that worked is never an error, whatever the text says; neither is a call the user declined
+          s.error = b.is_error ? !DECLINED.test(txt) : !["view", "search", "create", "edit", "edit_test"].includes(s.action) && outputError(txt);
           const m = txt.match(/\b(\d+) passed\b/), f = txt.match(/\b(\d+) failed\b/);
           if (s.action === "run_tests" && (m || f)) s.result = [f && `${f[1]} failed`, m && `${m[1]} passed`].filter(Boolean).join(", ");
         }
