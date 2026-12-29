@@ -23,9 +23,9 @@ from __future__ import annotations
 import json
 import re
 
-from ..grammar import _PYTHON, is_test_path
+from ..grammar import _PYTHON
 from .base import Adapter, Step, error_line, error_signature, output_error, relative_target
-from .claude_code import bash_action
+from .claude_code import bare, bash_action, is_test_file
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -40,7 +40,6 @@ _PS_VIEW = re.compile(r"^\(?(?:Get-Content|gc|type)\b", re.I)
 _PS_SEARCH = re.compile(r"^(?:Get-ChildItem|gci|dir|Select-String|sls|Get-Location|Test-Path|git\s+grep)\b", re.I)
 _PS_SETUP = re.compile(r"^(?:Set-Location|cd|pushd|Push-Location|\$env:\w+\s*=|\$\w+\s*=\s*@@|\$ErrorActionPreference\s*=|\$ProgressPreference\s*=|\[Console\]::)", re.I)
 _HERE = re.compile(r"@(['\"])[ \t]*\r?\n.*?\n\1@", re.S)
-_PY_EXE = re.compile(r"^(?:&\s*)?['\"]?(?:[^\s'\"]*[\\/])?(python3?(?:\.\d+)?|py)(?:\.exe)?['\"]?(?=\s|$)", re.I)
 _PS_NOISE = re.compile(r"^\s*(?:\+ .*|At (?:line:\d+|.+:\d+) char:\d+|Line \|)\s*$\n?", re.M)
 
 
@@ -71,7 +70,7 @@ def main_command(cmd: str) -> str:
 
 
 def command_action(cmd: str) -> str:
-    main = _PY_EXE.sub("python", main_command(cmd))
+    main = bare(main_command(cmd))
     act = bash_action(main)
     if act != "other":
         return act
@@ -193,7 +192,7 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
                     if r["ok"]:
                         created.add(rel)
                 else:
-                    acts.setdefault("edit_test" if is_test_path(f) or rel in created else "edit", rel)
+                    acts.setdefault("edit_test" if is_test_file(f) or rel in created else "edit", rel)
             act = next((a for a in ("edit", "edit_test", "create") if a in acts), "edit")   # one patch, one step
             err = not r["ok"] and not r.get("declined")
             sig, line = (None, None) if not err else _why(r["output"].replace("apply_patch verification failed: ", ""), cwd)

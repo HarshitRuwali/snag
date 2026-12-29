@@ -4,8 +4,10 @@ The graphs keep the grammar they were built with (checkagent/grammar.py). These 
 logs only, so they live in the adapters. site/parse.js must agree: every case here also runs through it.
 """
 import json
+import re
 import shutil
 import subprocess
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -153,3 +155,52 @@ def test_codex_calls_the_user_declined_are_not_errors():
     steps = to_steps(records, end_with_submit=False)
     assert [s.token for s in steps] == ["run_repro", "edit", "edit"] and not fire(steps)
     assert len(to_events(records)[1]) == 1          # a declined patch changed nothing
+
+
+# ---- 4. test runners, test files and ways to run a script ----
+
+TESTS = """npm test|npm run test|npm run test:unit|npm.cmd test|npm --prefix web test|npm test -- --watch=false|pnpm test|pnpm run test
+pnpm --filter web test|pnpm -w test|yarn test|yarn workspace web test|bun test|bun run test|vitest|npx vitest run|pnpm vitest|pnpm exec vitest
+jest|npx jest a.test.js|yarn jest|bunx jest|./node_modules/.bin/jest|node --experimental-vm-modules node_modules/.bin/jest|cargo test
+cargo +nightly test --all|go test ./...|go test|mvn test|mvn -q clean test|./mvnw test|mvn -pl core test|cd web && npm test
+CI=1 npm test 2>&1 | tail -20|npm test; echo done|uv run pytest -q|.venv/bin/python -m pytest|FOO=1 pytest""".replace("\n", "|")
+SCRIPTS = """uv run python x.py|uv run x.py|uv run --with rich python x.py|.venv/bin/python x.py|FOO=1 python x.py|A=1 B='x y' python3 x.py
+env FOO=1 python x.py|cd a && FOO=1 .venv/bin/python3.12 x.py|C:/r/.venv/Scripts/python.exe x.py|.venv\\Scripts\\python.exe x.py|FOO=1 uv run python x.py
+python x.py|./run.sh""".replace("\n", "|")
+NEITHER = """npm install jest|npm install|npm run build|npm run testdata|yarn add vitest|go build ./...|go vet|cargo build|mvn compile|npm publish
+mvn compile 2>&1 | grep test|git commit -m 'npm test'|echo go test|uv run ruff check|uv pip install x|FOO=1 make|node a.js|FOO=1""".replace("\n", "|")
+
+
+def test_commands():
+    want = {**dict.fromkeys(split(TESTS), "run_tests"), **dict.fromkeys(split(SCRIPTS), "run_repro"), **dict.fromkeys(split(NEITHER), "other"),
+            "cat jest.config.js": "view", "grep -rn jest package.json": "search", "FOO=1 grep x a.py": "search"}
+    steps = claude(*[bash(c, "") for c in want])
+    assert {c: s.action for c, s in zip(want, steps)} == want
+    assert {c: command_action(c) for c in want} == want
+
+
+def test_a_long_command_is_classified_quickly():
+    t = time.perf_counter()
+    for c in ("npm " + "-w " * 2000, "uv run " + "-p " * 2000, "npx " + "-C " * 2000 + "x", "A=1 " * 2000):
+        bash_action(c)
+    assert time.perf_counter() - t < 2
+
+
+def split(cmds):
+    """Split at | between commands, not at the pipes inside them."""
+    return re.split(r"(?<! )\|(?! )", cmds)
+
+
+@pytest.mark.parametrize("path,test", [
+    ("src/a.test.js", True), ("src/a.test.tsx", True), ("src/a.spec.ts", True), ("src/__tests__/a.js", True), ("__tests__/a.js", True),
+    ("calc/add_test.go", True), ("tests/test_a.py", True), ("src/a.js", False), ("src/latest.js", False), ("spec.ts", False),
+    ("src/test.config.js", False), ("calc/add.go", False), ("src/contest.go", False)])
+def test_test_files(path, test):
+    want = "edit_test" if test else "edit"
+    assert claude(("Edit", {"file_path": "/r/" + path, "old_string": "a", "new_string": "b"}, "ok", False))[0].action == want
+    assert to_steps([{"type": "patch", "ok": True, "files": {"/r/" + path: "update"}, "output": ""}], False)[0].action == want
+
+
+def test_the_grammar_that_built_the_graphs_is_unchanged():
+    from checkagent.grammar import Walker, has_error, is_test_path
+    assert Walker().classify("npm test") == "other" and not is_test_path("src/a.test.js") and has_error("12 passed, 0 failed")

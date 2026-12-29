@@ -83,10 +83,29 @@
   const GO_FAIL = /^\s*--- FAIL: /m;
   const outputError = (txt) => hasError(String(txt || "").replace(ZERO, "")) || GO_FAIL.test(txt || "");   // "12 passed, 0 failed" is not an error
   const DECLINED = /^\s*(?:The user doesn't want to (?:proceed with this tool use|take this action)|\[Request interrupted by user)/;
+  const ENV = /^(?:env\s+)?(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)+/;
+  const UV = /^uv\s+run(?:\s+(?:(?:--with|--python|-p|--extra|--group|--project|--directory|--package|--env-file)\s+[^\s-]\S*|-\S+))*\s+/;
+  const PY_FILE = /^[^\s-]\S*\.py(?=\s|$)/;
+  const PY_EXE = /^(?:&\s*)?['"]?(?:[^\s'"]*[\\/])?(python3?(?:\.\d+)?|py)(?:\.exe)?['"]?(?=\s|$)/i;
+  const FLAGS = String.raw`(?:\s+(?:(?:--prefix|--filter|--cwd|--dir|--workspace|-C|-F|-w|workspace)\s+[^\s-]\S*|-\S+))*`;
+  const NPM = String.raw`(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?` + FLAGS;
+  const TESTS = new RegExp("^(?:" + [
+    NPM + String.raw`\s+(?:run\s+)?test(?::\S+)?(?=\s|$)`,
+    String.raw`(?:(?:(?:npx|bunx)(?:\.cmd)?|node)` + FLAGS + String.raw`\s+|` + NPM + String.raw`\s+(?:(?:exec|run|dlx|x)` + FLAGS + String.raw`\s+)?)?(?:\S*[\\/])?(?:vitest|jest)(?:\.cmd|\.m?js)?(?=\s|$)`,
+    String.raw`cargo(?:\s+[+-]\S+)*\s+test(?=\s|$)`,
+    String.raw`go\s+test(?=\s|$)`,
+    String.raw`(?:\S*[\\/])?mvnw?(?:\.cmd)?(?:\s+[^\s|;&]+)*?\s+test(?=\s|$)`].join("|") + ")");
+  const TEST_FILE = /\.(?:test|spec)\.[^/]+$|(?:^|\/)__tests__\/|_test\.go$/;
+  const isTestFile = (path) => isTestPath(path) || TEST_FILE.test(String(path || "").toLowerCase().replace(/\\/g, "/"));
+  function bare(cmd) {      // "FOO=1 uv run .venv/bin/python x.py" -> "python x.py"
+    let c = cmd.trim().replace(ENV, "");
+    if (UV.test(c)) { c = c.replace(UV, ""); if (PY_FILE.test(c)) c = "python " + c; }
+    return c.replace(PY_EXE, "python");
+  }
   function bashAction(cmd) {
     const first = String(cmd).trim().split("\n", 1)[0].trim();
-    const last = first.split(/&&|;/).pop().trim();
-    if (TEST_RUNNER.test(first)) return "run_tests";
+    const parts = first.split(/&&|;/).map(bare), last = parts[parts.length - 1];
+    if (TEST_RUNNER.test(first) || parts.some((p) => TESTS.test(p))) return "run_tests";
     if (PYTHON.test(last)) return "run_repro";
     if (VIEW.test(last) || VIEW_SH.test(last)) return "view";
     if (SEARCH.test(last)) return "search";
@@ -117,7 +136,7 @@
             const rel = path.split("/").pop();
             const isKnown = [...known].some((f) => f && (path === f || path.endsWith("/" + f)));
             if (name === "Write" && !isKnown && !created.has(rel)) { created.add(rel); action = "create"; label = `Create ${rel}`; }
-            else if (isTestPath(path) || created.has(rel)) { action = "edit_test"; label = `Edit ${rel}`; }
+            else if (isTestFile(path) || created.has(rel)) { action = "edit_test"; label = `Edit ${rel}`; }
             else { action = "edit"; label = `Edit ${rel}`; }
             known.add(path);
           }
