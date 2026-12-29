@@ -297,3 +297,25 @@ def test_codex_patches(ok):
     patch = {"type": "patch", "ok": ok, "files": {"/r/parse.py": "update"}, "output": SHOWN if ok else "Failed to find expected lines in /r/parse.py"}
     steps = to_steps([patch, patch], end_with_submit=False)
     assert [s.error for s in steps] == [not ok] * 2 and [h["id"] for h in fire(steps)] == ([] if ok else ["CA001"])
+
+
+# ---- the browser parser skips what the adapter skips ----
+
+def test_subagent_calls_and_repeated_entries_are_skipped():
+    """`claude` compares the two parsers; here also with entries that are not the agent's own new calls."""
+    a, a_result, b, b_result = log(bash("pytest", "2 failed", True), ("Read", {"file_path": "/r/a.py"}, "x", False))
+    side = [{**e, "isSidechain": True} for e in log(bash("npm test", "", False))]
+    side = json.loads(json.dumps(side).replace('"t0"', '"side"'))
+    child = json.loads(json.dumps(side).replace('"side"', '"child"').replace('"isSidechain": true', '"parent_tool_use_id": "t9"'))
+    events = [a, a_result, *side, *child, {**a, "type": "api-request-blob"}, {**a_result, "type": "api-request-blob"},
+              {"type": "api-request-blob", "message": json.loads(json.dumps(b).replace('"t1"', '"blob"'))["message"]},
+              b, b_result, a, {"type": "result", "message": a["message"]}]
+    steps = parse_events(events, end_with_submit=False)[0]
+    assert [s.token for s in steps] == ["run_tests!", "view"]
+    if NODE:
+        assert js_tokens(events) == ["run_tests!", "view"]
+
+
+@pytest.mark.parametrize("text", ["if any tests failed, rerun them", "=== FAILURES"])
+def test_the_browser_has_no_error_patterns_of_its_own(text):
+    assert not claude(bash("make", text))[0].error

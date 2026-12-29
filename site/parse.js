@@ -20,7 +20,7 @@
   const TEST_RUNNER = /(^|\s|\/)(pytest|py\.test|tox|nox|nosetests|trial)\b|-m\s+(pytest|unittest|nose|twisted\.trial)\b|runtests(\.py)?\b|manage\.py\s+test\b|make\s+test\b|setup\.py\s+test\b/;
   const PYTHON = /^(python3?(\.\d+)?|\.\/\S+\.(py|sh)|bash\s+\S+\.sh|sh\s+\S+\.sh)\b/;
   const PY_TARGET = /^python3?(?:\.\d+)?\s+(?:-\w+\s+)*([^\s;|&]+)/;
-  const ERROR = /Traceback \(most recent call last\)|^\s*\w*(Error|Exception|Failure)\b[:(]|^E\s{2,}\S|\b\d+ (failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ FAILURES|\btests failed\b|Your proposed edit has introduced new syntax error|command not found|No such file or directory|SyntaxError|AssertionError/m;
+  const ERROR = /Traceback \(most recent call last\)|^\s*\w*(Error|Exception|Failure)\b[:(]|^E\s{2,}\S|\b\d+ (failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|Your proposed edit has introduced new syntax error|command not found|No such file or directory|SyntaxError|AssertionError/m;
   const VIEW_SH = /^(sed\s+-n|type|Get-Content)\b/;
 
   const hasError = (obs) => ERROR.test(obs || "");
@@ -121,6 +121,8 @@
     const created = new Set(), pending = new Map(), order = [], checkRows = [];
     let checks = 0;
     for (const ev of events) {
+      if (ev.isSidechain || ev.parent_tool_use_id) continue;                      // a subagent's calls
+      if (!["user", "assistant"].includes(ev.type || "user")) continue;           // api-request-blob repeats earlier calls
       const msg = ev.message || {};
       const content = Array.isArray(msg.content) ? msg.content : [];
       for (const b of content) {
@@ -141,7 +143,7 @@
             known.add(path);
           }
           else if (name === "Bash") { const cmd = String(inp.command || ""); action = bashAction(cmd); label = `Run ${short(labelCommand(cmd), 44)}`; }
-          if (action) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
+          if (action && !pending.has(b.id)) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
         } else if (b.type === "tool_result" && pending.has(b.tool_use_id)) {
           const s = pending.get(b.tool_use_id), txt = resultText(b.content);
           // a read, a search or an edit that worked is never an error, whatever the text says; neither is a call the user declined
