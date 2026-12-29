@@ -11,6 +11,7 @@ from the `item_completed` records, which hold what actually ran, and not from th
                       is an error, except looking for something that isn't there
   FileChange          one step per patch: create for new files, else edit or edit_test
   ImageView           view
+  (a call the user declined is not an error)
   end of session      submit
 
 A patch that doesn't match the file never becomes a FileChange. It shows only as
@@ -22,9 +23,10 @@ from __future__ import annotations
 import json
 import re
 
-from ..grammar import _PYTHON, has_error, is_test_path
-from .base import Adapter, Step, error_line, error_signature, relative_target
-from .claude_code import bash_action
+from ..grammar import _PYTHON
+from .base import (Adapter, Step, error_line, error_signature, fail_count, failed_tests, output_error, relative_target,
+                   says_only_that_it_failed)
+from .claude_code import bare, bash_action, is_test_file
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -39,7 +41,6 @@ _PS_VIEW = re.compile(r"^\(?(?:Get-Content|gc|type)\b", re.I)
 _PS_SEARCH = re.compile(r"^(?:Get-ChildItem|gci|dir|Select-String|sls|Get-Location|Test-Path|git\s+grep)\b", re.I)
 _PS_SETUP = re.compile(r"^(?:Set-Location|cd|pushd|Push-Location|\$env:\w+\s*=|\$\w+\s*=\s*@@|\$ErrorActionPreference\s*=|\$ProgressPreference\s*=|\[Console\]::)", re.I)
 _HERE = re.compile(r"@(['\"])[ \t]*\r?\n.*?\n\1@", re.S)
-_PY_EXE = re.compile(r"^(?:&\s*)?['\"]?(?:[^\s'\"]*[\\/])?(python3?(?:\.\d+)?|py)(?:\.exe)?['\"]?(?=\s|$)", re.I)
 _PS_NOISE = re.compile(r"^\s*(?:\+ .*|At (?:line:\d+|.+:\d+) char:\d+|Line \|)\s*$\n?", re.M)
 
 
@@ -70,7 +71,7 @@ def main_command(cmd: str) -> str:
 
 
 def command_action(cmd: str) -> str:
-    main = _PY_EXE.sub("python", main_command(cmd))
+    main = bare(main_command(cmd))
     act = bash_action(main)
     if act != "other":
         return act
@@ -115,7 +116,8 @@ def read_records(lines) -> list[dict]:
                 out.append({"type": "start", "cwd": local_path(p.get("cwd") or "")})
         elif kind == "item_completed":
             it = p.get("item") or {}
-            t, rec = it.get("type"), {"id": it.get("id"), "ok": it.get("status") in (None, "completed")}
+            t, rec = it.get("type"), {"id": it.get("id"), "ok": it.get("status") in (None, "completed"),
+                                           "declined": it.get("status") == "declined"}
             if t == "UserMessage":
                 text = request_text("\n".join(c.get("text") or "" for c in it.get("content") or []))
                 if text:
@@ -156,11 +158,11 @@ def _why(text: str, cwd: str | None) -> tuple[str | None, str | None]:
     text = _PS_NOISE.sub("", text)
     line = error_line(text, cwd)
     if line:
-        return error_signature(text), line
+        return error_signature(text, cwd), line
     first = next((x.strip() for x in text.splitlines() if x.strip()), "")
-    if not first:
+    if not first or says_only_that_it_failed(text):
         return None, None
-    return error_signature("error: " + first), (error_line("error: " + first, cwd) or "")[7:] or None
+    return error_signature("error: " + first, cwd), (error_line("error: " + first, cwd) or "")[7:] or None
 
 
 def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
@@ -173,13 +175,16 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
             cmd = r["command"]
             act = command_action(cmd)
             looked = act in ("view", "search")
-            if looked:      # a file or a match that holds an error message is not an error; finding nothing isn't either
+            if r.get("declined"):
+                err = False
+            elif looked:      # a file or a match that holds an error message is not an error; finding nothing isn't either
                 err = not r["ok"] and not (r["exit"] == 1 and not r["output"].strip())
             else:           # "pytest | tail" exits 0 whatever pytest did, so the text counts too
-                err = not r["ok"] or has_error(r["output"])
+                err = not r["ok"] or output_error(r["output"])
             sig, line = _why(r["output"], cwd) if err else (None, None)
             steps.append(Step(action=act, target=main_command(cmd)[:80], error=err, raw=cmd[:300], error_sig=sig,
-                              error_line=line, command=cmd))
+                              error_line=line, command=cmd, fails=fail_count(r["output"]) if err else None,
+                              failed_tests=failed_tests(r["output"]) if err else ()))
         elif t == "patch":
             acts = {}
             for f, kind in r["files"].items():
@@ -189,11 +194,12 @@ def to_steps(records: list[dict], end_with_submit: bool = True) -> list[Step]:
                     if r["ok"]:
                         created.add(rel)
                 else:
-                    acts.setdefault("edit_test" if is_test_path(f) or rel in created else "edit", rel)
+                    acts.setdefault("edit_test" if is_test_file(f) or rel in created else "edit", rel)
             act = next((a for a in ("edit", "edit_test", "create") if a in acts), "edit")   # one patch, one step
-            sig, line = (None, None) if r["ok"] else _why(r["output"].replace("apply_patch verification failed: ", ""), cwd)
+            err = not r["ok"] and not r.get("declined")
+            sig, line = (None, None) if not err else _why(r["output"].replace("apply_patch verification failed: ", ""), cwd)
             line = line and line.rstrip(":")
-            steps.append(Step(action=act, target=acts.get(act, ""), error=not r["ok"], error_sig=sig, error_line=line,
+            steps.append(Step(action=act, target=acts.get(act, ""), error=err, error_sig=sig, error_line=line,
                               raw=("apply_patch " + ", ".join(relative_target(f, cwd) for f in r["files"]))[:300]))
         elif t == "image":
             steps.append(Step(action="view", target=relative_target(r["path"], cwd), raw="view_image"))

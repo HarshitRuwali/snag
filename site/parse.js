@@ -20,7 +20,7 @@
   const TEST_RUNNER = /(^|\s|\/)(pytest|py\.test|tox|nox|nosetests|trial)\b|-m\s+(pytest|unittest|nose|twisted\.trial)\b|runtests(\.py)?\b|manage\.py\s+test\b|make\s+test\b|setup\.py\s+test\b/;
   const PYTHON = /^(python3?(\.\d+)?|\.\/\S+\.(py|sh)|bash\s+\S+\.sh|sh\s+\S+\.sh)\b/;
   const PY_TARGET = /^python3?(?:\.\d+)?\s+(?:-\w+\s+)*([^\s;|&]+)/;
-  const ERROR = /Traceback \(most recent call last\)|^\s*\w*(Error|Exception|Failure)\b[:(]|^E\s{2,}\S|\b\d+ (failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|^=+ FAILURES|\btests failed\b|Your proposed edit has introduced new syntax error|command not found|No such file or directory|SyntaxError|AssertionError/m;
+  const ERROR = /Traceback \(most recent call last\)|^\s*\w*(Error|Exception|Failure)\b[:(]|^E\s{2,}\S|\b\d+ (failed|errors?)\b|^FAILED\b|^FAIL:|^ERROR:|Your proposed edit has introduced new syntax error|command not found|No such file or directory|SyntaxError|AssertionError/m;
   const VIEW_SH = /^(sed\s+-n|type|Get-Content)\b/;
 
   const hasError = (obs) => ERROR.test(obs || "");
@@ -78,11 +78,34 @@
     return steps;
   }
 
-  // --- Claude Code: same mapping as checkagent/live.py ---
+  // --- Claude Code: same mapping as checkagent/adapters/claude_code.py. The graphs' own rules above stay as they are ---
+  const ZERO = /(?<![\d.,])0 (?:failed|errors?)\b/gi;
+  const GO_FAIL = /^\s*--- FAIL: /m;
+  const outputError = (txt) => hasError(String(txt || "").replace(ZERO, "")) || GO_FAIL.test(txt || "");   // "12 passed, 0 failed" is not an error
+  const DECLINED = /^\s*(?:The user doesn't want to (?:proceed with this tool use|take this action)|\[Request interrupted by user)/;
+  const ENV = /^(?:env\s+)?(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)+/;
+  const UV = /^uv\s+run(?:\s+(?:(?:--with|--python|-p|--extra|--group|--project|--directory|--package|--env-file)\s+[^\s-]\S*|-\S+))*\s+/;
+  const PY_FILE = /^[^\s-]\S*\.py(?=\s|$)/;
+  const PY_EXE = /^(?:&\s*)?['"]?(?:[^\s'"]*[\\/])?(python3?(?:\.\d+)?|py)(?:\.exe)?['"]?(?=\s|$)/i;
+  const FLAGS = String.raw`(?:\s+(?:(?:--prefix|--filter|--cwd|--dir|--workspace|-C|-F|-w|workspace)\s+[^\s-]\S*|-\S+))*`;
+  const NPM = String.raw`(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?` + FLAGS;
+  const TESTS = new RegExp("^(?:" + [
+    NPM + String.raw`\s+(?:run\s+)?test(?::\S+)?(?=\s|$)`,
+    String.raw`(?:(?:(?:npx|bunx)(?:\.cmd)?|node)` + FLAGS + String.raw`\s+|` + NPM + String.raw`\s+(?:(?:exec|run|dlx|x)` + FLAGS + String.raw`\s+)?)?(?:\S*[\\/])?(?:vitest|jest)(?:\.cmd|\.m?js)?(?=\s|$)`,
+    String.raw`cargo(?:\s+[+-]\S+)*\s+test(?=\s|$)`,
+    String.raw`go\s+test(?=\s|$)`,
+    String.raw`(?:\S*[\\/])?mvnw?(?:\.cmd)?(?:\s+[^\s|;&]+)*?\s+test(?=\s|$)`].join("|") + ")");
+  const TEST_FILE = /\.(?:test|spec)\.[^/]+$|(?:^|\/)__tests__\/|_test\.go$/;
+  const isTestFile = (path) => isTestPath(path) || TEST_FILE.test(String(path || "").toLowerCase().replace(/\\/g, "/"));
+  function bare(cmd) {      // "FOO=1 uv run .venv/bin/python x.py" -> "python x.py"
+    let c = cmd.trim().replace(ENV, "");
+    if (UV.test(c)) { c = c.replace(UV, ""); if (PY_FILE.test(c)) c = "python " + c; }
+    return c.replace(PY_EXE, "python");
+  }
   function bashAction(cmd) {
     const first = String(cmd).trim().split("\n", 1)[0].trim();
-    const last = first.split(/&&|;/).pop().trim();
-    if (TEST_RUNNER.test(first)) return "run_tests";
+    const parts = first.split(/&&|;/).map(bare), last = parts[parts.length - 1];
+    if (TEST_RUNNER.test(first) || parts.some((p) => TESTS.test(p))) return "run_tests";
     if (PYTHON.test(last)) return "run_repro";
     if (VIEW.test(last) || VIEW_SH.test(last)) return "view";
     if (SEARCH.test(last)) return "search";
@@ -98,6 +121,8 @@
     const created = new Set(), pending = new Map(), order = [], checkRows = [];
     let checks = 0;
     for (const ev of events) {
+      if (ev.isSidechain || ev.parent_tool_use_id) continue;                      // a subagent's calls
+      if (!["user", "assistant"].includes(ev.type || "user")) continue;           // api-request-blob repeats earlier calls
       const msg = ev.message || {};
       const content = Array.isArray(msg.content) ? msg.content : [];
       for (const b of content) {
@@ -113,15 +138,16 @@
             const rel = path.split("/").pop();
             const isKnown = [...known].some((f) => f && (path === f || path.endsWith("/" + f)));
             if (name === "Write" && !isKnown && !created.has(rel)) { created.add(rel); action = "create"; label = `Create ${rel}`; }
-            else if (isTestPath(path) || created.has(rel)) { action = "edit_test"; label = `Edit ${rel}`; }
+            else if (isTestFile(path) || created.has(rel)) { action = "edit_test"; label = `Edit ${rel}`; }
             else { action = "edit"; label = `Edit ${rel}`; }
             known.add(path);
           }
           else if (name === "Bash") { const cmd = String(inp.command || ""); action = bashAction(cmd); label = `Run ${short(labelCommand(cmd), 44)}`; }
-          if (action) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
+          if (action && !pending.has(b.id)) { pending.set(b.id, { action, label, error: false, detail: short(JSON.stringify(inp), 200) }); order.push(b.id); }
         } else if (b.type === "tool_result" && pending.has(b.tool_use_id)) {
           const s = pending.get(b.tool_use_id), txt = resultText(b.content);
-          s.error = !!b.is_error || hasError(txt);
+          // a read, a search or an edit that worked is never an error, whatever the text says; neither is a call the user declined
+          s.error = b.is_error ? !DECLINED.test(txt) : !["view", "search", "create", "edit", "edit_test"].includes(s.action) && outputError(txt);
           const m = txt.match(/\b(\d+) passed\b/), f = txt.match(/\b(\d+) failed\b/);
           if (s.action === "run_tests" && (m || f)) s.result = [f && `${f[1]} failed`, m && `${m[1]} passed`].filter(Boolean).join(", ");
         }

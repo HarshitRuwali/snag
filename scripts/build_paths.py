@@ -1,7 +1,8 @@
 """data/paths.parquet: one row per run of the 620 selected tasks, step sequences only.
 
 Columns: run_id, task, split, model, resolved, steps (action tokens, "!" = error),
-targets (repo-relative), error_sigs (hash or ""), chars (chars read + written per step).
+targets (repo-relative), error_sigs (hash or ""), fails (failing tests, 0 if not known),
+failed_tests (a hash of each name), chars (chars read + written per step).
 No code and no raw text: just what the rulebook and the RL reward need, so
 `rules eval` runs from a fresh clone.
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import json
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -50,7 +52,9 @@ def _shard(args):
                 chars.append(len(obs) + len(m.get("text") or ""))
         out.append({"run_id": rid, "task": ids[i], "model": models[i], "resolved": bool(targets[i]),
                     "steps": [s.token for s in steps], "targets": [s.target for s in steps],
-                    "error_sigs": [s.error_sig or "" for s in steps], "chars": chars})
+                    "error_sigs": [s.error_sig or "" for s in steps],
+                    "fails": [s.fails or 0 for s in steps],
+                    "failed_tests": [[hashlib.sha1(t.encode()).hexdigest()[:8] for t in s.failed_tests] for s in steps], "chars": chars})
     return out
 
 
@@ -78,7 +82,7 @@ def main():
     for r in rows:
         r["split"] = split[r["task"]]
     rows.sort(key=lambda r: r["run_id"])
-    cols = ["run_id", "task", "split", "model", "resolved", "steps", "targets", "error_sigs", "chars"]
+    cols = ["run_id", "task", "split", "model", "resolved", "steps", "targets", "error_sigs", "fails", "failed_tests", "chars"]
     table = pa.table({c: [r[c] for r in rows] for c in cols})
     pq.write_table(table, OUT, compression="zstd", compression_level=19, use_dictionary=True)
     print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.1f} MB, {len(rows)} runs)")

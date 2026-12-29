@@ -7,17 +7,43 @@ SUMMARY = "the same error signature 3 or more times"
 FIX_HINT = "This error has come back 3 times. Change approach: read the traceback's last frame and fix that, or revert."
 NEEDS_ERROR = True          # fires only on a step that errored, so the hook can skip it after a clean one
 SPEAK_AT = (3, 5, 8)         # repeats at which to speak; in between the rule still fires, silently
+SPAN = 5                     # speak only if three repeats fall within this many steps, reads and searches aside (results/ca003_window.json)
+
+
+def streak(steps, at):
+    """The newest repeats that came close together: every three in a row within SPAN steps.
+    Reading and searching between two tries is part of the same try, so those steps are not counted."""
+    def apart(a, b):
+        return sum(1 for j in range(at[a] + 1, at[b] + 1) if steps[j].action not in ("view", "search") or j in at)
+    i = len(at) - 1
+    if i < 2 or apart(i - 2, i) > SPAN:
+        return at[-1:]
+    i -= 2
+    while i > 0 and apart(i - 1, i + 1) <= SPAN:
+        i -= 1
+    return at[i:]
+
+
+def repeats(steps):
+    """For each error: (step, {what repeats: the steps it was seen at}). When fewer tests fail than ever
+    before with this error, that is progress: the count starts again."""
+    from checkagent.adapters.base import error_keys
+    seen, fewest = {}, {}
+    for i, s in enumerate(steps):
+        keys = error_keys(s)
+        n = getattr(s, "fails", None)
+        for k in keys:
+            if n and n < fewest.get(k, n + 1):
+                if k in fewest:
+                    seen[k] = []
+                fewest[k] = n
+            seen.setdefault(k, []).append(i)
+        if keys:
+            yield i, {k: seen[k] for k in keys}
 
 
 def detect(steps):
-    hits, seen = [], {}
-    for i, s in enumerate(steps):
-        sig = getattr(s, "error_sig", None)
-        if s.error and sig:
-            seen[sig] = seen.get(sig, 0) + 1
-            if seen[sig] >= 3:
-                hits.append(i)
-    return hits
+    return [i for i, found in repeats(steps) if any(len(at) >= 3 for at in found.values())]
 
 
 _SETUP = ("no module named", "command not found", "no such file or directory", "improperlyconfigured",
@@ -27,18 +53,18 @@ _SETUP = ("no module named", "command not found", "no such file or directory", "
 def describe(steps):
     """The loop in the agent's own terms: which error, how often, and what it already tried.
 
-    The signature is loose: No module named 'a' and No module named 'b' share one, and so do all bare
-    "Traceback" lines. When the log has readable error lines, count only the ones that match. Fewer than
-    3 means the agent is moving from error to error, not looping, so return False and stay silent.
+    Repeats spread over a long session are usually separate problems: return False and stay silent.
     """
-    from checkagent.adapters.base import same_error
     last = steps[-1]
     line = getattr(last, "error_line", None)
-    at = [i for i, s in enumerate(steps) if s.error and s.error_sig == last.error_sig]
-    if any(getattr(s, "error_line", None) for s in steps):
-        at = [i for i in at if line and same_error(steps[i].error_line) == same_error(line)]
-        if len(at) < 3:
-            return False
+    found = {}
+    for _, found in repeats(steps):
+        pass
+    key, at = max(((k, streak(steps, a)) for k, a in found.items()), key=lambda x: len(x[1]), default=(None, []))
+    if len(at) < 3:
+        return False
+    if not line and key[1]:
+        line = f"{key[1]} failed"
     say = [f"same error {len(at)} times" + (f": {line}" if line else "")]
     since = steps[at[0]:]
     tries = [s for s in since if s.action in ("edit", "edit_test")]
@@ -59,4 +85,4 @@ def describe(steps):
         say.append("next: don't repeat those. re-read the line that fails, then try a different fix")
     else:
         say.append("next: re-read the line that fails, then change something before you run it again")
-    return {"say": say, "count": len(at), "due": len(at) in SPEAK_AT, "key": f"{last.error_sig}:{same_error(line)}"}
+    return {"say": say, "count": len(at), "due": len(at) in SPEAK_AT, "key": "|".join(x or "" for x in key)}

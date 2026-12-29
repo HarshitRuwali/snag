@@ -12,7 +12,7 @@ Tool -> action:
   Edit, MultiEdit, NotebookEdit,
   Write (to a known file)        edit, or edit_test for test files and files
                                  the agent created itself (scratch scripts)
-  Bash                           run_tests (pytest, tox, ...), run_repro (runs a
+  Bash                           run_tests (pytest, npm test, go test, ...), run_repro (runs a
                                  script), view/search (cat, grep, ...), else other
   end of session                 submit
 Other tools (TodoWrite, Task, WebFetch, ...) are not environment actions and
@@ -20,7 +20,8 @@ are skipped, as are subagent (sidechain) events and the agent's own
 mcp__checkagent calls (counted as checks).
 
 error = the tool_result has is_error, or its text shows a traceback, failing
-tests or another error the grammar recognises. Same rules as site/parse.js;
+tests or another error. A read, a search or an edit that worked is never an error,
+whatever the text says, and neither is a call the user declined. Same rules as site/parse.js;
 tests/test_adapters.py checks both agree on the bench transcripts.
 """
 from __future__ import annotations
@@ -29,8 +30,8 @@ import json
 import os
 import re
 
-from ..grammar import _PYTHON, _SEARCH, _TEST_RUNNER, _VIEW, has_error, is_test_path
-from .base import Adapter, Step, error_line, error_signature, relative_target
+from ..grammar import _PYTHON, _SEARCH, _TEST_RUNNER, _VIEW, is_test_path
+from .base import Adapter, Step, error_line, error_signature, fail_count, failed_tests, output_error, relative_target
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -42,10 +43,41 @@ EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 _VIEW_SH = re.compile(r"^(sed\s+-n|type|Get-Content)\b")
 
 
+# Below: what live agents run and SWE-agent didn't. The graphs were built without it, so it isn't in the grammar.
+_ENV = re.compile(r"^(?:env\s+)?(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|[^\s\"'])*\s+)+")
+_UV = re.compile(r"^uv\s+run(?:\s+(?:(?:--with|--python|-p|--extra|--group|--project|--directory|--package|--env-file)\s+[^\s-]\S*|-\S+))*\s+")
+_PY_FILE = re.compile(r"^[^\s-]\S*\.py(?=\s|$)")
+_PY_EXE = re.compile(r"^(?:&\s*)?['\"]?(?:[^\s'\"]*[\\/])?(python3?(?:\.\d+)?|py)(?:\.exe)?['\"]?(?=\s|$)", re.I)
+_FLAGS = r"(?:\s+(?:(?:--prefix|--filter|--cwd|--dir|--workspace|-C|-F|-w|workspace)\s+[^\s-]\S*|-\S+))*"
+_NPM = r"(?:npm|pnpm|yarn|bun)(?:\.cmd|\.exe)?" + _FLAGS
+_TESTS = re.compile(
+    _NPM + r"\s+(?:run\s+)?test(?::\S+)?(?=\s|$)"
+    r"|(?:(?:(?:npx|bunx)(?:\.cmd)?|node)" + _FLAGS + r"\s+|" + _NPM + r"\s+(?:(?:exec|run|dlx|x)" + _FLAGS + r"\s+)?)?(?:\S*[\\/])?(?:vitest|jest)(?:\.cmd|\.m?js)?(?=\s|$)"
+    r"|cargo(?:\s+[+-]\S+)*\s+test(?=\s|$)"
+    r"|go\s+test(?=\s|$)"
+    r"|(?:\S*[\\/])?mvnw?(?:\.cmd)?(?:\s+[^\s|;&]+)*?\s+test(?=\s|$)")
+_TEST_FILE = re.compile(r"\.(?:test|spec)\.[^/]+$|(?:^|/)__tests__/|_test\.go$")
+
+
+def is_test_file(path: str) -> bool:
+    return is_test_path(path) or bool(_TEST_FILE.search(path.lower().replace("\\", "/")))
+
+
+def bare(cmd: str) -> str:
+    """One command without what comes before it: "FOO=1 uv run .venv/bin/python x.py" -> "python x.py"."""
+    cmd = _ENV.sub("", cmd.strip())
+    m = _UV.match(cmd)
+    if m:
+        cmd = cmd[m.end():]
+        cmd = "python " + cmd if _PY_FILE.match(cmd) else cmd
+    return _PY_EXE.sub("python", cmd)
+
+
 def bash_action(cmd: str) -> str:
     first = cmd.strip().split("\n", 1)[0].strip()
-    last = re.split(r"&&|;", first)[-1].strip()      # "cd repo && pytest": look at the last command
-    if _TEST_RUNNER.search(first):
+    parts = [bare(p) for p in re.split(r"&&|;", first)]
+    last = parts[-1]                                 # "cd repo && pytest": look at the last command
+    if _TEST_RUNNER.search(first) or any(_TESTS.match(p) for p in parts):
         return "run_tests"
     if _PYTHON.match(last):
         return "run_repro"
@@ -54,6 +86,10 @@ def bash_action(cmd: str) -> str:
     if _SEARCH.match(last):
         return "search"
     return "other"
+
+
+# what Claude Code writes as the result when the user says no to a call, or stops it
+_DECLINED = re.compile(r"\s*(?:The user doesn't want to (?:proceed with this tool use|take this action)|\[Request interrupted by user)")
 
 
 def result_text(content) -> str:
@@ -111,7 +147,7 @@ def parse_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple
                     if name == "Write" and not is_known and rel not in created:
                         created.add(rel)
                         act = "create"
-                    elif is_test_path(path) or rel in created:
+                    elif is_test_file(path) or rel in created:
                         act = "edit_test"
                     else:
                         act = "edit"
@@ -134,9 +170,14 @@ def parse_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple
             elif b.get("type") == "tool_result" and b.get("tool_use_id") in pending:
                 s = pending[b["tool_use_id"]]
                 txt = result_text(b.get("content"))
-                s.error = bool(b.get("is_error")) or has_error(txt)
-                s.error_sig = error_signature(txt) if s.error else None
+                if b.get("is_error"):
+                    s.error = not _DECLINED.match(txt)
+                else:       # a read, a search or an edit that worked can show an error message; only a command can hide one
+                    s.error = s.action not in ("view", "search", "create", "edit", "edit_test") and output_error(txt)
+                s.error_sig = error_signature(txt, cwd) if s.error else None
                 s.error_line = error_line(txt, cwd) if s.error else None
+                s.fails = fail_count(txt) if s.error else None
+                s.failed_tests = failed_tests(txt) if s.error else ()
     steps = [pending[i] for i in order]
     if end_with_submit:
         steps.append(Step(action="submit", raw="(end of session)"))

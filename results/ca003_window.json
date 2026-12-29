@@ -1,0 +1,123 @@
+{
+ "span": 5,
+ "close": {
+  "status": "passed",
+  "why": "held-out CI below 0, also against length-matched runs",
+  "train": {
+   "runs": 22827,
+   "tasks": 496,
+   "hit_runs": 3797,
+   "hit_tasks": 463,
+   "hit_rate": 0.1663,
+   "resolve_rate_hit": 0.2207,
+   "resolve_rate_no_hit": 0.4589,
+   "effect": -0.2067,
+   "ci95": [
+    -0.2341,
+    -0.1789
+   ],
+   "tasks_compared": 463,
+   "length_matched": {
+    "effect": -0.1428,
+    "ci95": [
+     -0.1706,
+     -0.1161
+    ],
+    "hit_runs_matched": 3739
+   },
+   "steps_after_first_hit": 88699,
+   "pct_steps_after_first_hit": 18.81,
+   "pct_failed_run_steps_after_first_hit": 23.11,
+   "median_steps_hit_runs": 33.0,
+   "median_steps_other_runs": 12.0
+  },
+  "test": {
+   "runs": 5338,
+   "tasks": 124,
+   "hit_runs": 947,
+   "hit_tasks": 117,
+   "hit_rate": 0.1774,
+   "resolve_rate_hit": 0.2059,
+   "resolve_rate_no_hit": 0.4646,
+   "effect": -0.2535,
+   "ci95": [
+    -0.3128,
+    -0.193
+   ],
+   "tasks_compared": 117,
+   "length_matched": {
+    "effect": -0.2172,
+    "ci95": [
+     -0.2789,
+     -0.1493
+    ],
+    "hit_runs_matched": 932
+   },
+   "steps_after_first_hit": 19675,
+   "pct_steps_after_first_hit": 18.55,
+   "pct_failed_run_steps_after_first_hit": 23.45,
+   "median_steps_hit_runs": 32.0,
+   "median_steps_other_runs": 12.0
+  }
+ },
+ "spread": {
+  "status": "unproven",
+  "why": "held-out CI below 0, but not against same-task runs that lasted as long (may be a length effect)",
+  "train": {
+   "runs": 22827,
+   "tasks": 496,
+   "hit_runs": 766,
+   "hit_tasks": 306,
+   "hit_rate": 0.0336,
+   "resolve_rate_hit": 0.2585,
+   "resolve_rate_no_hit": 0.4249,
+   "effect": -0.146,
+   "ci95": [
+    -0.181,
+    -0.1126
+   ],
+   "tasks_compared": 306,
+   "length_matched": {
+    "effect": -0.0265,
+    "ci95": [
+     -0.0577,
+     0.0097
+    ],
+    "hit_runs_matched": 749
+   },
+   "steps_after_first_hit": 18399,
+   "pct_steps_after_first_hit": 3.9,
+   "pct_failed_run_steps_after_first_hit": 4.55,
+   "median_steps_hit_runs": 39.0,
+   "median_steps_other_runs": 14.0
+  },
+  "test": {
+   "runs": 5338,
+   "tasks": 124,
+   "hit_runs": 157,
+   "hit_tasks": 75,
+   "hit_rate": 0.0294,
+   "resolve_rate_hit": 0.2739,
+   "resolve_rate_no_hit": 0.4231,
+   "effect": -0.1492,
+   "ci95": [
+    -0.2414,
+    -0.0588
+   ],
+   "tasks_compared": 75,
+   "length_matched": {
+    "effect": -0.0128,
+    "ci95": [
+     -0.0921,
+     0.0654
+    ],
+    "hit_runs_matched": 154
+   },
+   "steps_after_first_hit": 3859,
+   "pct_steps_after_first_hit": 3.64,
+   "pct_failed_run_steps_after_first_hit": 4.2,
+   "median_steps_hit_runs": 39.0,
+   "median_steps_other_runs": 13.0
+  }
+ }
+}

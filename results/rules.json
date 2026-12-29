@@ -147,57 +147,57 @@
    "train": {
     "runs": 22827,
     "tasks": 496,
-    "hit_runs": 5905,
-    "hit_tasks": 478,
-    "hit_rate": 0.2587,
-    "resolve_rate_hit": 0.2666,
-    "resolve_rate_no_hit": 0.4726,
-    "effect": -0.1806,
+    "hit_runs": 4563,
+    "hit_tasks": 468,
+    "hit_rate": 0.1999,
+    "resolve_rate_hit": 0.227,
+    "resolve_rate_no_hit": 0.4673,
+    "effect": -0.2142,
     "ci95": [
-     -0.2053,
-     -0.155
+     -0.2429,
+     -0.1859
     ],
-    "tasks_compared": 478,
+    "tasks_compared": 468,
     "length_matched": {
-     "effect": -0.1357,
+     "effect": -0.1508,
      "ci95": [
-      -0.1613,
-      -0.1107
+      -0.1786,
+      -0.1237
      ],
-     "hit_runs_matched": 5733
+     "hit_runs_matched": 4437
     },
-    "steps_after_first_hit": 132672,
-    "pct_steps_after_first_hit": 28.14,
-    "pct_failed_run_steps_after_first_hit": 33.12,
-    "median_steps_hit_runs": 31.0,
+    "steps_after_first_hit": 109256,
+    "pct_steps_after_first_hit": 23.17,
+    "pct_failed_run_steps_after_first_hit": 28.21,
+    "median_steps_hit_runs": 34.0,
     "median_steps_other_runs": 12.0
    },
    "test": {
     "runs": 5338,
     "tasks": 124,
-    "hit_runs": 1349,
-    "hit_tasks": 120,
-    "hit_rate": 0.2527,
-    "resolve_rate_hit": 0.2276,
-    "resolve_rate_no_hit": 0.4833,
-    "effect": -0.219,
+    "hit_runs": 1104,
+    "hit_tasks": 119,
+    "hit_rate": 0.2068,
+    "resolve_rate_hit": 0.2156,
+    "resolve_rate_no_hit": 0.4717,
+    "effect": -0.2497,
     "ci95": [
-     -0.2619,
-     -0.1749
+     -0.3022,
+     -0.1932
     ],
-    "tasks_compared": 120,
+    "tasks_compared": 119,
     "length_matched": {
-     "effect": -0.1998,
+     "effect": -0.2107,
      "ci95": [
-      -0.2453,
-      -0.1514
+      -0.268,
+      -0.1499
      ],
-     "hit_runs_matched": 1305
+     "hit_runs_matched": 1076
     },
-    "steps_after_first_hit": 29030,
-    "pct_steps_after_first_hit": 27.37,
-    "pct_failed_run_steps_after_first_hit": 33.6,
-    "median_steps_hit_runs": 31.0,
+    "steps_after_first_hit": 24107,
+    "pct_steps_after_first_hit": 22.73,
+    "pct_failed_run_steps_after_first_hit": 28.21,
+    "median_steps_hit_runs": 32.0,
     "median_steps_other_runs": 12.0
    }
   },

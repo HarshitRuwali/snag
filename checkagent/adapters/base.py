@@ -11,18 +11,20 @@ reads only `Step`s, so supporting a new agent means writing one adapter.
                rejected edit, tool error)
     raw        a short excerpt of the command or tool call, for display only
     tokens     tokens the agent spent on this step, if the log records them
-    error_sig  a short stable hash of the error line (same error -> same sig),
-               used by rules such as CA003 error echo; None when no error
-    error_line the same error line, readable: shortened, no absolute paths.
-               For messages only, never for matching
+    error_sig  a short stable hash of error_line (same error -> same sig), used by
+               rules such as CA003 error echo; None when no error could be named
+    error_line the line that names the error, readable: shortened, no absolute paths
+    fails      how many tests failed, when the output says
+    failed_tests  their names, when the output has them
     command    the whole shell command, when the step ran one. `raw` is cut short
                and can hold more than the command (Claude Code's description)
 """
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
-from ..grammar import ACTIONS, walk_actions
+from ..grammar import ACTIONS, has_error, walk_actions
 
 TYPE_CHECKING = False       # as in typing, without importing it
 if TYPE_CHECKING:
@@ -31,11 +33,13 @@ if TYPE_CHECKING:
 
 class Step:
     def __init__(self, action: str, target: str = "", error: bool = False, raw: str = "", tokens: int | None = None,
-                 error_sig: str | None = None, error_line: str | None = None, command: str = ""):
+                 error_sig: str | None = None, error_line: str | None = None, command: str = "", fails: int | None = None,
+                 failed_tests: tuple[str, ...] = ()):
         if action not in ACTIONS:
             raise ValueError(f"unknown action {action!r}")
         self.action, self.target, self.error, self.raw, self.tokens = action, target, error, raw, tokens
         self.error_sig, self.error_line, self.command = error_sig, error_line, command
+        self.fails, self.failed_tests = fails, failed_tests
 
     def __eq__(self, other):
         return vars(self) == vars(other) if isinstance(other, Step) else NotImplemented
@@ -73,21 +77,106 @@ def state_keys(steps: list[Step]) -> list[str]:
     return walk_actions(tokens(steps))
 
 
-_ERR_LINE = re.compile(r"^\s*(?:E\s+)?([\w.]*(?:Error|Exception|Failure|Warning)\b.*)$", re.M)
-_ANY_ERR = re.compile(r"^.*(?:error|failed|not found|no such file|rejected|traceback).*$", re.M | re.I)
-
-
-def _pick_error_line(text: str) -> str | None:
-    if not text:
-        return None
-    m = _ERR_LINE.findall(text)
-    if m:
-        return m[-1].strip()
-    m2 = _ANY_ERR.search(text)
-    return m2.group(0).strip() if m2 else None
-
-
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_ZERO = re.compile(r"(?<![\d.,])0 (?:failed|errors?)\b", re.I)
+_GO_FAIL = re.compile(r"^\s*--- FAIL: ", re.M)
+
+
+def output_error(text: str) -> bool:
+    """The grammar's has_error, minus counts of zero ("12 passed, 0 failed"), plus Go's "--- FAIL: TestAdd". For live agents' logs only:
+    the graphs were built with has_error, so the SWE-agent adapter keeps it."""
+    return has_error(_ZERO.sub("", text or "")) or bool(_GO_FAIL.search(text or ""))
+
+
+_FAILS = re.compile(r"\b(\d+) (?:failed|failing|fail|errors?)\b|\b(?:failures|errors)[=:] ?(\d+)", re.I)
+
+
+def fail_count(text: str) -> int | None:
+    """How many tests failed, from the last summary line that has failures. Go prints none: count its failed tests."""
+    for line in reversed((text or "").splitlines()):
+        n = sum(int(a or b) for a, b in _FAILS.findall(line))
+        if n:
+            return n
+    return len(re.findall(r"^--- FAIL: ", text or "", re.M)) or None
+
+
+_ERR_LINE = re.compile(r"^[^\S\n]*(?:E\s+)?([\w.]*(?:Error|Exception|Failure|Warning)\b.*)$", re.M)
+_ANY_ERR = re.compile(r"^.*(?:error|failed|not found|no such file|rejected|traceback|--- fail: ).*$", re.M | re.I)
+
+
+# Lines that name a failing test, for the runners the adapters know. Group 1 is the name.
+_TEST_NAMES = re.compile("|".join((
+    r"^FAILED (\S+::.+?)(?: - .*)?$", r"^ERROR (\S+\.py\S*)(?: - .*)?$", r"^_{3,} (?:ERROR (?:at \w+ of|collecting) )?(\S.*?) _{3,}$",    # pytest
+    r"^(?:FAIL|ERROR): (\w+ \(.+\))$",                                                      # unittest
+    r"^\s*FAIL\s+(\S+\.(?:test|spec)\.\w+ > .+)$", r"^\s*\u25cf (.+ \u203a .+)$",             # vitest, jest
+    r"^\s*[\u00d7\u2715\u2717\u2716] (.+?)(?:\s+\(?[\d.]+ ?m?s\)?)?$", r"^\s*not ok \d+ - (.+)$",
+    r"^\(fail\) (.+?)(?: \[[\d.]+ ?m?s\])?$", r"^\s*--- FAIL: (\S+)", r"^test (\S+) \.\.\. FAILED$",    # bun, go, cargo
+    r"^\[ERROR\]\s+([\w.$]+\.\w+):\d+\b.*$", r"^\[ERROR\]\s+(?!Tests )(\S+).*<<< (?:FAILURE|ERROR)!.*$")), re.M)     # maven
+_TEST_FILES = re.compile(r"^\s*FAIL\s+(\S*(?:\.(?:test|spec)\.|__tests__/)\S*).*$", re.M)      # all that is known when a file won't load
+# A line made only of these words says that something failed, not what
+_FILLER = frozenset("""a above aborting all an and are at been build code collected collecting collection command completed details due during encountered
+    err error errors exit exited failed failing fail failure failures files filtered finished fixed for found have ignored in interrupted is items lib
+    make measured more npm occurred of on out pass passed pending pnpm previous process remaining rerun result run s see short skipped snapshots
+    status suite suites summary test tests the there time to todo total was were warning warnings while with xfailed xpassed yarn elapsed""".split())
+_SWE_EDIT = "Your proposed edit has introduced new syntax error"          # SWE-agent; what was wrong comes below it
+
+
+_LONG = 500                 # no runner prints a test's name on a longer line, and matching one is slow
+
+
+def failed_tests(text: str) -> tuple[str, ...]:
+    """The names of the failing tests in an output, in order."""
+    lines = [x for x in _ANSI.sub("", text or "").splitlines() if len(x) <= _LONG]
+    found = ([next(filter(None, m.groups())) for m in map(_TEST_NAMES.match, lines) if m]
+             or [m.group(1) for m in map(_TEST_FILES.match, lines) if m])
+    return tuple(dict.fromkeys(" ".join(x.replace("\\", "/").split()) for x in found))
+
+
+def _generic(line: str) -> bool:
+    return line.startswith(_SWE_EDIT) or all(w in _FILLER for w in re.findall(r"[a-z]+", re.sub(r"\d[\d.,]*\s*m?s\b", "", line.lower())))
+
+
+def _specific(text: str, start: int, end: int) -> str | None:
+    """The line at start:end if it says what went wrong. A heading ("Extension error:") takes the next line along."""
+    line = re.sub(r"</?tool_use_error>", "", text[start:end]).strip()
+    if "traceback (most recent call last)" in line.lower():
+        # exceptions not named *Error (ImproperlyConfigured, SystemExit): take the line the traceback ends with
+        tail = text[text.lower().rindex("traceback (most recent call last)"):].splitlines()[1:]
+        return next((x.strip() for x in tail if re.match(r"[A-Za-z_][\w.]*(?::\s|$)", x)), None)
+    if line.startswith("FAILED ") and " - " in line:            # pytest: the message comes after the name
+        line = line.split(" - ", 1)[1].strip()
+    elif len(line) <= _LONG and (_TEST_NAMES.match(line) or _TEST_FILES.match(line)):
+        return None
+    if line.endswith(":") and len(line.split()) <= 4 and not line[0].isdigit():      # not "12: except X:"; longer ones already say what it is
+        m = re.compile(r"\s*(?:E\s+)?(\S.*)").match(text, end)
+        below = m.group(1).strip() if m else ""
+        if below and not _generic(below) and not _TEST_NAMES.match(below[:_LONG]):
+            return below if _generic(line) else f"{line} {below}"
+        return line if re.fullmatch(r"[\w.]*\w(?:Error|Exception|Failure|Warning):", line) else None
+    return None if _generic(line) else line
+
+
+@lru_cache(maxsize=1)       # asked twice for each output: to show it, and to compare it
+def _pick_error_line(text: str) -> str | None:
+    """What went wrong, in the output's own words, or None when it only says that something did."""
+    found = [m.span(1) for m in reversed(list(_ERR_LINE.finditer(text)))]
+    for span in found:
+        line = _specific(text, *span)
+        if line:
+            return line
+    for m in _ANY_ERR.finditer(text):
+        if _ANY_ERR.search(_ZERO.sub("", m.group(0))):      # "12 passed, 0 failed" is not what went wrong
+            line = _specific(text, *m.span())
+            if line:
+                return line
+    return None
+
+
+def says_only_that_it_failed(text: str) -> bool:
+    """There are lines about a failure, but none says what failed."""
+    return bool(_ANY_ERR.search(text) or fail_count(text) or failed_tests(text))
+
+
 _ABS_PATH = (        # compiled on first use (re caches it): most hook calls have no error
     r"(?P<url>\b(?!file:)[A-Za-z][\w+.-]+://[^\s'\"]+)"               # a URL is not a local path
     r"|(?P<q>['\"])(?:file://)?(?P<quoted>(?:[A-Za-z]:)?[\\/][^'\"\n]*)(?P=q)"  # quoted: may hold spaces
@@ -95,20 +184,14 @@ _ABS_PATH = (        # compiled on first use (re caches it): most hook calls hav
     r"|(?<![\w.])(?:file://)?(?P<plain>(?:[A-Za-z]:/|/|\\\\)[\w.@+~-]+(?:[\\/]+[\w.@+~-]+)*[\\/]?)")
 
 
-def error_line(text: str, root: str | None = None, limit: int = 110) -> str | None:
-    """The line error_signature hashes, for showing to the agent.
+def error_line(text: str, root: str | None = None, limit: int | None = 110) -> str | None:
+    """The line that names the error, for showing to the agent. error_signature hashes all of it (no limit).
 
     Paths under `root` become repo-relative; any other absolute path is cut to the file name.
     """
-    text = _ANSI.sub("", text or "")
-    line = _pick_error_line(text)
-    if line and "traceback (most recent call last)" in line.lower():
-        # exceptions not named *Error (ImproperlyConfigured, SystemExit): take the line the traceback ends with
-        tail = text[text.lower().rindex("traceback (most recent call last)"):].splitlines()[1:]
-        line = next((x.strip() for x in tail if re.match(r"[A-Za-z_][\w.]*(?::\s|$)", x)), None)
+    line = _pick_error_line(_ANSI.sub("", text or "").replace("\r", ""))
     if not line:
         return None
-    line = re.sub(r"</?tool_use_error>", "", line)
     if root:
         r = re.escape(str(root).replace("\\", "/").rstrip("/")).replace("/", r"[\\/]+")
         line = re.sub(r"(?<![\w.])" + r + r"[\\/]+(?=[\w.])", "", line, flags=re.I)
@@ -121,32 +204,29 @@ def error_line(text: str, root: str | None = None, limit: int = 110) -> str | No
         return f"{m['q']}{name}{m['q']}" if m["q"] else name
 
     line = " ".join(re.sub(_ABS_PATH, short, line).split())
-    return line if len(line) <= limit else line[:limit - 3].rstrip() + "..."
+    return line if not limit or len(line) <= limit else line[:limit - 3].rstrip() + "..."
 
 
 def same_error(line: str | None) -> str:
-    """Key for "is this really the same error": keeps names and quoted values, ignores numbers and addresses.
-    error_signature is looser (it blanks quoted values), so No module named 'a' and 'b' share a signature."""
+    """What makes two errors the same: names and quoted values count, numbers and addresses don't."""
     return re.sub(r"0x[0-9a-f]+|\d+", "#", (line or "").lower())
 
 
-def error_signature(text: str) -> str | None:
-    """Stable short hash of the most specific error line in an output.
-
-    The last `SomethingError: ...` line wins (the exception a traceback ends
-    with); otherwise the first line mentioning an error. Numbers, paths and
-    quoted values are blanked so the same failure maps to the same signature.
-    """
-    line = _pick_error_line(text)
-    if line is None:
+def error_signature(text: str, root: str | None = None) -> str | None:
+    """Stable short hash of error_line, the one definition of "the same error": `report`, the live hook and
+    `rules eval` all match on it, through error_keys. No module named 'a' and No module named 'b' are two errors."""
+    line = error_line(text, root, limit=None)
+    if not line:
         return None
-    s = line.lower()
-    s = re.sub(r"(?:[a-z]:)?[\\/][\w.\\/-]+", "<path>", s)
-    s = re.sub(r"'[^']*'|\"[^\"]*\"", "<v>", s)
-    s = re.sub(r"\d+", "#", s)
-    s = re.sub(r"\s+", " ", s)[:160]
     import hashlib
-    return hashlib.sha1(s.encode()).hexdigest()[:10]
+    return hashlib.sha1(same_error(line).encode()).hexdigest()[:10]
+
+
+def error_keys(step) -> list[tuple]:
+    """What a step's error can repeat: its message, for each failing test when the tests are named.
+    Empty when neither is known: that error is never a repeat."""
+    sig, tests = getattr(step, "error_sig", None), getattr(step, "failed_tests", ())
+    return [(sig, t) for t in tests or (None,)] if step.error and (sig or tests) else []
 
 
 def relative_target(path: str, root: str | None = None) -> str:

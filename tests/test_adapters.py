@@ -62,9 +62,10 @@ def test_swe_agent_traj_forms_agree():
 
 def test_error_signature_is_stable():
     a = error_signature('Traceback (most recent call last):\n  File "/a/b.py", line 3\nKeyError: \'x\'')
-    b = error_signature('Traceback (most recent call last):\n  File "/c/d.py", line 9\nKeyError: \'y\'')
-    c = error_signature("ValueError: bad")
+    b = error_signature('Traceback (most recent call last):\n  File "/c/d.py", line 9\nKeyError: \'x\'')
+    c = error_signature("KeyError: 'y'")
     assert a == b and a != c and error_signature("") is None
+    assert error_signature("IndexError: 3 in /a/b.py") == error_signature("IndexError: 4 in /c/b.py")
 
 
 def test_relative_target():
