@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Snag · Coding agent run explorer</title>
 <meta name="description" content="Find where a coding agent went wrong. Snag compares each step with outcomes from 28,165 runs on 620 tasks. Logs stay in your browser.">
-<meta property="og:title" content="Snag · Find where the run went wrong">
+<meta property="og:title" content="Snag · Find where your agent went wrong">
 <link rel="canonical" href="https://snagcheck.vercel.app/">
 <meta property="og:url" content="https://snagcheck.vercel.app/">
 <meta property="og:image" content="https://snagcheck.vercel.app/snag-og.png">
@@ -186,12 +186,12 @@ python -m pytest"></textarea>
   <div class="finding-copy">
    <p class="eyeline">124 held-out tasks</p>
    <h3><span id="ev-3">13</span> more steps<span class="stop">.</span></h3>
-   <p>That’s how long a typical failed run kept going after its first warning.</p>
+   <p>That’s the median for failed runs that got a warning. 16.1% of failed runs got one.</p>
   </div>
   <figure class="duration" aria-label="Steps after the first warning">
     <figcaption><span>First warning</span><span>Steps after warning</span></figcaption>
     <div class="duration-row">
-      <div class="duration-label"><span>Median for failed runs</span><b id="median-label">13 steps</b></div>
+      <div class="duration-label"><span>Median for flagged failures</span><b id="median-label">13 steps</b></div>
       <div id="median-strip" class="step-strip" aria-hidden="true"></div>
     </div>
     <div class="duration-row">
@@ -204,10 +204,11 @@ python -m pytest"></textarea>
   <div><dt id="ev-1">9.7%</dt><dd>of all steps came after the first warning.</dd><dd class="measure" aria-hidden="true"><i></i></dd></div>
   <div><dt id="ev-2">2.2%</dt><dd>of successful runs would have been lost by stopping there.</dd><dd class="measure" aria-hidden="true"><i></i></dd></div>
  </dl>
- <p class="finding-note">Two live benchmarks found no measurable improvement in solve rate from giving agents warnings.</p>
+ <p class="finding-note">Those two figures need earlier runs of the same task. With history from other tasks only, 0.04% of steps came after a warning. In two live benchmarks, agents with Snag did not solve more tasks: 10/11 against 12/12, and 45/45 against 45/45.</p>
  <details id="limits"><summary>How to read these numbers</summary>
  <p>Snag flagged states where fewer than 5% of at least ten comparable runs succeeded. The replay excludes the selected run from its comparison. At step four, none of ten other runs succeeded. A future run could still recover.</p>
  <p>The first percentage counts steps. The second counts successful runs. A clean self-check was associated with a 15.1 percentage point increase against same-task runs. These comparisons are observational.</p>
+ <p>All 28,165 runs used SWE-agent with Llama 3.1 models on Python repositories. Nobody has measured yet whether the same odds hold in Claude Code or Codex.</p>
  </details>
  <template data-launch>
  <details id="rules"><summary>Which patterns predicted failure?</summary>
