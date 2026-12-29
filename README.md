@@ -2,7 +2,7 @@
 
 **Find the step where a coding agent went wrong.** Snag builds one graph per task from **28,165 SWE-agent runs across 620 tasks**. Replay a failure, compare the paths other agents took, or check a Claude Code session as it runs.
 
-[**Install it in 2 minutes**](docs/try-snag.md) · [**Try the replay**](https://snagcheck.vercel.app/#replay-panel) · [Check a log locally](https://snagcheck.vercel.app/#tool) · [Explore task graphs](https://snagcheck.vercel.app/explore.html) · [Read the results](#results)
+[**Install it**](docs/try-snag.md) · [**Try the replay**](https://snagcheck.vercel.app/#replay-panel) · [Check a log locally](https://snagcheck.vercel.app/#tool) · [Explore task graphs](https://snagcheck.vercel.app/explore.html) · [Read the results](#results)
 
 <a href="https://snagcheck.vercel.app/">
   <picture>
@@ -156,7 +156,7 @@ relate query -d data/atlas.rl --read-only < queries/03_behaviors.cypher
 
 ## Results
 
-**Snag finds useful warning signs in recorded runs. Whether acting on them helps a live agent solve more tasks remains open.**
+**Two of five warning rules held up on 124 held-out tasks. In two live benchmarks, agents with Snag did not solve more tasks (10/11 against 12/12, and 45/45 against 45/45).**
 
 The [dataset](https://huggingface.co/datasets/nebius/SWE-agent-trajectories) contains SWE-agent runs on Python repositories. Snag keeps tasks with at least 10 runs, three successes, and three failures. The split is by task. **22,827 runs on 496 tasks** build the atlas. **5,338 runs on 124 other tasks** form the evaluation set.
 
@@ -189,7 +189,7 @@ On the 33 held-out tasks with a [branch split](results/headlines.json), 430 of 8
 | Heuristics | 0.525 | 0.537 | 0.574 (0.535–0.607) |
 | Bag of action types | 0.533 | 0.542 | 0.550 (0.507–0.591) |
 
-All methods have weak signal at steps 3 and 5. Pooling runs across tasks would inflate the apparent signal. At step 10, task difficulty alone scores 0.754 pooled and 0.500 within task.
+At steps 3 and 5, every method scores between 0.522 and 0.552. Pooling runs across tasks would inflate the apparent signal. At step 10, task difficulty alone scores 0.754 pooled and 0.500 within task.
 
 </details>
 
