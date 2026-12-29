@@ -117,7 +117,7 @@ Then start `codex`, type `/hooks`, and trust Snag's two hooks. Codex skips new h
 The installer adds them to `~/.codex/hooks.json`, or to the directory set by `CODEX_HOME`. [Codex hooks](https://learn.chatgpt.com/docs/hooks) can add text to the agent's context, so no MCP server is needed.
 
 - **Tested with:** `codex exec` only. We haven't tested live warnings in the Codex desktop app.
-- **Speed:** a check takes about 0.4 s on small session logs and over 1 s on very large ones.
+- **Speed:** a check takes about 0.4 s on small session logs and over 1 s on very large ones, measured on one machine.
 - **Commands:** Codex runs `PostToolUse` after a command even when it fails, so a repeated error is reported right away.
 - **Rejected patches:** Codex sends no event when a patch doesn't match the file. Snag finds the rejection in the session log and reports it when the agent tries its next patch.
 - **Logs:** Snag reads `~/.codex/sessions/`. OpenAI [doesn't promise a stable log format](https://learn.chatgpt.com/docs/hooks#common-input-fields), so a Codex update can break this. Files ending in `.zst` need `zstd -d` first, and logs in Codex's older format aren't supported.
@@ -189,7 +189,7 @@ On the 33 held-out tasks with a [branch split](results/headlines.json), 430 of 8
 | Heuristics | 0.525 | 0.537 | 0.574 (0.535–0.607) |
 | Bag of action types | 0.533 | 0.542 | 0.550 (0.507–0.591) |
 
-At steps 3 and 5, every method scores between 0.522 and 0.552. Pooling runs across tasks would inflate the apparent signal. At step 10, task difficulty alone scores 0.754 pooled and 0.500 within task.
+At steps 3 and 5, every method in this table scores between 0.522 and 0.552. Pooling runs across tasks would inflate the apparent signal. At step 10, task difficulty alone scores 0.754 pooled and 0.500 within task.
 
 </details>
 
@@ -220,11 +220,11 @@ The hook runs in that overhead experiment had the limitation described under [In
 
 ### Limits
 
-- **Loops look rare in newer agents.** In 46 real Claude Code and Codex sessions from one developer, 2 had a loop. An earlier version of the live warning would have spoken 16 times on them, and 2 of those were loops, so it now needs three repeats [close together](results/ca003_window.json). Claude Code labelled those sessions, and nobody has checked the labels by hand.
+- **Loops look rare in newer agents.** In 46 real Claude Code and Codex sessions from one developer, 2 had a loop. On the same sessions, an earlier version of the live warning would have spoken 16 times, not counting deliberate tests, and 2 of those were loops. It now needs three repeats [close together](results/ca003_window.json). Codex subagents count as part of the session that started them. This was a hand count: Claude Code read the logs and labelled each repeat, and no person has checked the labels. 7 of the 46 logs are no longer available.
 - `report` still counts every repeat in a run, however far apart, to match the published rule. It also ends each finished log with a submit step, so a session with no edits or tests can turn red on its last step. In long sessions, read both with care.
 - Prior outcomes show associations. An agent that already misunderstood an issue might both repeat errors and fail.
 - The source runs used Llama 3.1 8B, 70B, and 405B with SWE-agent. Other agents, tools, and languages can behave differently.
-- The graphs don't know what you asked for, so an agent that calmly solves the wrong problem can stay green. An experimental [goal check](docs/goal-check.md) compares edited files with your request. **It is off by default and not ready:** in the same 46 real sessions, it was right on 0 of 14 warnings. In an earlier test, it fired on 0 of 18 solved SWE-bench Verified runs and on 54% of the same runs paired with a different issue from the same repo. It can't see a misunderstanding inside the right file. [Results](results/drift.json) · [Rules](checkagent/drift.py)
+- The graphs don't know what you asked for, so an agent that calmly solves the wrong problem can stay green. An experimental [goal check](docs/goal-check.md) compares edited files with your request. **It is off by default and not ready:** in the same 46 real sessions, it was right on 0 of 14 warnings. That was a hand check by Claude Code, with no saved data. In an earlier test, it fired on 0 of 18 solved SWE-bench Verified runs and on 54% of the same runs paired with a different issue from the same repo. It can't see a misunderstanding inside the right file. [Results](results/drift.json) · [Rules](checkagent/drift.py)
 - The parser approximates errors and clean tests from tool output. Two runs with the same state key can contain different code changes. A suggested action can have a wide confidence interval.
 
 ## Reproduce the analysis

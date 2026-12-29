@@ -1,6 +1,6 @@
 # The goal check (not ready)
 
-**It's off by default, and it isn't ready to use.** In 46 real Claude Code and Codex sessions from one developer, it would have warned 14 times, and none of those warnings were right. Claude Code judged them, and nobody has checked that by hand. The instructions below are for people who want to help fix it. To try Snag, follow [the setup guide](try-snag.md) instead.
+**It's off by default, and it isn't ready to use.** In 46 real Claude Code and Codex sessions from one developer, it would have warned 14 times, and none of those warnings were right. That was a hand check by Claude Code, with no saved data, and no person has confirmed it. The instructions below are for people who want to help fix it. To try Snag, follow [the setup guide](try-snag.md) instead.
 
 It warns Claude Code or Codex when it edits a file that has nothing to do with what you asked, or one you told it not to touch. No model, nothing leaves your machine.
 
