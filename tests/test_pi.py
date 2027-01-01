@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from checkagent import adapters
-from checkagent.adapters.pi import PiAdapter, parse_events
+from checkagent.adapters.pi import PiAdapter, parse_events, parse_json_events
 
 ROOT = Path(__file__).resolve().parent.parent
 FIX = ROOT / "tests" / "fixtures"
@@ -39,6 +39,22 @@ def _entry(eid, parent, msg):
             "timestamp": "2026-12-25T10:00:00.000Z", "message": msg}
 
 
+def test_powershell_is_a_shell_tool():
+    """Pi 1.12: `powershell` is a built-in Windows shell tool with the bash
+    schema (command, timeout). It must be classified like bash, not dropped."""
+    lines = [
+        json.dumps({"type": "session", "version": 3, "id": "s1", "cwd": "/home/dev/proj"}),
+        json.dumps({"type": "message", "id": "a1", "parentId": None, "message": {"role": "assistant", "content": [
+            {"type": "toolCall", "id": "c1", "name": "powershell",
+             "arguments": {"command": "pytest -q"}}]}}),
+        json.dumps({"type": "message", "id": "r1", "parentId": "a1", "message": {"role": "toolResult",
+            "toolCallId": "c1", "toolName": "powershell", "content": [{"type": "text", "text": "1 failed"}], "isError": True}}),
+    ]
+    steps, _ = parse_events(lines)
+    assert [s.token for s in steps] == ["run_tests!", "submit"]
+    assert steps[0].command == "pytest -q"
+
+
 def test_active_branch_only():
     """A /tree fork leaves the abandoned branch in the file; only the current one counts."""
     header = {"type": "session", "version": 3, "id": "s1", "timestamp": "2026-12-25T10:00:00.000Z",
@@ -69,13 +85,38 @@ def test_half_written_last_line_is_ignored():
     assert [s.token for s in steps][0] == "view"
 
 
-def test_pi_check_prints_compact_answer(capsys):
-    from checkagent.pi_check import main
-    assert main([str(FIX / "pi_session.jsonl")]) == 0
-    assert capsys.readouterr().out.startswith("light: green")
+def test_pi_json_events_fixture():
+    """--mode json --no-session: tool_execution_* pairs, not type:message entries."""
+    steps = PiAdapter().parse(FIX / "pi_events.jsonl")
+    assert [s.token for s in steps] == ["run_tests!", "view", "submit"]
+    assert steps[0].error_line == "KeyError: 'x'" and steps[0].tokens == 42
+    assert steps[1].target == "src/text.py" and steps[1].tokens == 9
+    assert adapters.detect(FIX / "pi_events.jsonl").name == "pi"
+
+
+def test_parse_json_events_direct():
+    steps, stats = parse_json_events((FIX / "pi_events.jsonl").read_text().splitlines())
+    assert stats["cwd"] == "/tmp/pi-fresh"
+    assert [s.token for s in steps] == ["run_tests!", "view", "submit"]
 
 
 def test_no_submit_when_live():
     with open(FIX / "pi_session.jsonl", encoding="utf-8") as f:
         steps, _ = parse_events(f, end_with_submit=False)
     assert steps[-1].token == "run_tests"
+
+
+def test_tokens_count_once_per_message():
+    lines = [{"type": "session", "version": 3, "id": "s1", "cwd": "/p"},
+             _entry("a1", None, {"role": "assistant", "usage": {"output": 50}, "content": [
+                 {"type": "toolCall", "id": f"c{i}", "name": "read", "arguments": {"path": f"/p/{i}.py"}} for i in range(3)]})]
+    assert sum(s.tokens or 0 for s in parse_events(lines)[0]) == 50
+
+
+def test_line_separator_inside_a_string_does_not_split_the_line(tmp_path):
+    f = tmp_path / "s.jsonl"
+    lines = [{"type": "session", "version": 3, "id": "s1", "cwd": "/p"},
+             _entry("a1", None, {"role": "assistant", "content": [
+                 {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "echo a\u2028b"}}]})]
+    f.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines), encoding="utf-8")
+    assert [s.token for s in PiAdapter().parse(f)] == ["other", "submit"]
