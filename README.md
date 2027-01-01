@@ -53,7 +53,7 @@ Across 355 tasks, runs that reached this state solved their task 7.7 percentage 
 | SWE-agent | Yes | No | No |
 | Pi 1.12+ | Yes, sessions and `--mode json` output | Yes, after each turn | No |
 
-**The evidence comes from SWE-agent runs, not from these tools.** The odds, lights, and tested rules were computed from 28,165 recorded SWE-agent runs. In the other tools, Snag translates each step into the same actions and looks up what happened in those runs. Nobody has measured yet whether the same odds hold there.
+**The evidence comes from SWE-agent runs, not from these tools.** The odds, lights, and tested rules were computed from 28,165 recorded SWE-agent runs. In the other tools, Snag translates each step into the same actions and looks up what happened in those runs. Nobody has measured yet whether the same odds hold there. [A rough check](scripts/transfer_check.py) runs on your own logs; it needs many sessions to say anything.
 
 ### Check a log or a batch
 
