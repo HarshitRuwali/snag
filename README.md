@@ -51,6 +51,16 @@ Across 355 tasks, runs that reached this state solved their task 7.7 percentage 
 | Codex 0.177+ | Yes | Yes. A rejected patch is reported when the next patch is tried | Yes, for edits made with `apply_patch` |
 | Cursor | Not yet | Not yet | Not yet |
 | SWE-agent | Yes | No | No |
+| Pi | Yes | Yes, via [examples/pi/snag.ts](examples/pi/snag.ts) | No |
+
+#### Pi
+
+```bash
+pi install git:github.com/isthatananya/snag
+pi
+```
+
+`pi install` clones this repo and loads the extension declared in the root `package.json`. The first turn installs the Python side into `~/.snag/venv` (relate-db only), so the user never touches Python. No marketplace entry or npm publish is needed.
 
 **The evidence comes from SWE-agent runs, not from these tools.** The odds, lights, and tested rules were computed from 28,165 recorded SWE-agent runs. In the other tools, Snag translates each step into the same actions and looks up what happened in those runs. Nobody has measured yet whether the same odds hold there.
 
