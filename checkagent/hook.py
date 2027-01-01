@@ -192,7 +192,7 @@ def main(argv=None, watchdog: bool = False) -> int:
 
 def pi(ev: dict) -> int:
     """examples/pi/snag.ts sends this after each turn. A turn can hold several calls (`new_steps`), and the warning
-    may belong to one that isn't the last, so look at each of them, newest first."""
+    may belong to one that isn't the last, so look at each of them, newest first. One call is at most two steps."""
     try:
         from .adapters.pi import parse_events
         with open(ev["transcript_path"], encoding="utf-8") as f:
@@ -202,7 +202,7 @@ def pi(ev: dict) -> int:
 
     def look():
         from .tools import due_rule
-        for end in range(len(steps), max(0, len(steps) - int(ev.get("new_steps") or 1)), -1):
+        for end in range(len(steps), max(0, len(steps) - 2 * int(ev.get("new_steps") or 1)), -1):
             v = steps_verdict(steps[:end])
             if v and due_rule(v):
                 return v

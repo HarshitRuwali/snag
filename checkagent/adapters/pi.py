@@ -43,9 +43,8 @@ from __future__ import annotations
 
 import json
 
-from .base import (Adapter, Step, error_line, error_signature, fail_count,
-                  failed_tests, output_error, relative_target)
-from .claude_code import bash_action, is_test_file
+from .base import Adapter, Step, relative_target
+from .claude_code import ShellCall, bash_action, is_test_file, mark
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -62,46 +61,63 @@ EVENT_TYPES = {"agent_start", "agent_end", "agent_settled", "turn_start", "turn_
               "tool_execution_start", "tool_execution_end", "tool_execution_update"}
 
 
-def _classify(name, inp, cwd, known, created):
-    """Tool name + arguments -> (action, target, command), mutating known/created."""
-    if name in SEARCH_TOOLS:
-        return "search", str(inp.get("pattern") or inp.get("path") or "")[:80], ""
-    if name in VIEW_TOOLS:
+class _Calls:
+    """Tool calls by id, in order, as steps. Both log formats fill one of these."""
+
+    def __init__(self, cwd, initial_files):
+        self.cwd, self.checks = cwd, 0
+        self.known = {str(f).replace("\\", "/") for f in initial_files}
+        self.created: set[str] = set()
+        self.by_id: dict[str, list[Step] | ShellCall] = {}
+
+    def start(self, call_id, name: str, inp: dict, tokens: int | None) -> bool:
+        """True when the call is a step (or two: see ShellCall)."""
+        if name.startswith("mcp__checkagent"):
+            self.checks += 1
+            return False
+        if call_id in self.by_id:
+            return False
         path = str(inp.get("path") or "").replace("\\", "/")
-        known.add(path)
-        return "view", relative_target(path, cwd), ""
-    if name in EDIT_TOOLS:
-        path = str(inp.get("path") or "").replace("\\", "/")
-        if not path:
-            return "other", "", ""
-        rel = path.rsplit("/", 1)[-1]
-        is_known = any(f and (path == f or path.endswith("/" + f)) for f in known)
-        if name == "write" and not is_known and rel not in created:
-            created.add(rel)
-            act = "create"
-        elif is_test_file(path) or rel in created:
-            act = "edit_test"
+        if name in SHELL_TOOLS:
+            call = ShellCall(str(inp.get("command", "")), self.cwd, self.known, self.created, bash_action)
+            steps = call.steps
+        elif name in SEARCH_TOOLS:
+            call = steps = [Step(action="search", target=str(inp.get("pattern") or path)[:80])]
+        elif name in VIEW_TOOLS:
+            call = steps = [Step(action="view", target=relative_target(path, self.cwd))]
+        elif name in EDIT_TOOLS:
+            rel = path.rsplit("/", 1)[-1]
+            is_known = any(f and (path == f or path.endswith("/" + f)) for f in self.known)
+            act = "edit_test" if is_test_file(path) or rel in self.created else "edit"
+            if not path:
+                act = "other"
+            elif name == "write" and not is_known and rel not in self.created:
+                self.created.add(rel)
+                act = "create"
+            call = steps = [Step(action=act, target=relative_target(path, self.cwd))]
         else:
-            act = "edit"
-        known.add(path)
-        return act, relative_target(path, cwd), ""
-    if name in SHELL_TOOLS:
-        cmd = str(inp.get("command", ""))
-        act, target = bash_action(cmd), cmd.strip().split("\n", 1)[0][:80]
-        return act, target, cmd
-    return "", "", ""
+            return False
+        if name not in SHELL_TOOLS and name not in SEARCH_TOOLS and path:
+            self.known.add(path)
+        steps[0].tokens = tokens
+        for s in steps:
+            s.raw = f"{name} {json.dumps(inp, ensure_ascii=False)}"[:300]
+        self.by_id[call_id] = call
+        return True
 
+    def finish(self, call_id, text: str, failed: bool) -> None:
+        call = self.by_id.get(call_id)
+        if isinstance(call, ShellCall):
+            raw = call.steps[0].raw
+            call.finish(text, failed)
+            for s in call.steps:
+                s.raw = raw
+        elif call:                  # a read, a search or an edit that worked can show any text
+            mark(call[0], failed, text, self.cwd)
 
-def _apply_result(step, txt, is_error, cwd):
-    """Fill error / error_sig / error_line / fails / failed_tests from a result."""
-    if is_error:
-        step.error = True
-    else:       # a read, a search or an edit that worked can show an error message; only a command can hide one
-        step.error = step.action not in ("view", "search", "create", "edit", "edit_test") and output_error(txt)
-    step.error_sig = error_signature(txt, cwd) if step.error else None
-    step.error_line = error_line(txt, cwd) if step.error else None
-    step.fails = fail_count(txt) if step.error else None
-    step.failed_tests = failed_tests(txt) if step.error else ()
+    def steps(self, end_with_submit: bool) -> list[Step]:
+        out = [s for c in self.by_id.values() for s in (c.steps if isinstance(c, ShellCall) else c)]
+        return out + [Step(action="submit", raw="(end of session)")] * end_with_submit
 
 
 def _result_text(content) -> str:
@@ -144,42 +160,20 @@ def parse_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple
     """JSON lines -> (Steps, stats). `initial_files`: repo files known at the start, if any."""
     entries = _read(lines)
     cwd = next((e.get("cwd") for e in entries if e.get("type") == "session" and e.get("cwd")), None)
-    known = {str(f).replace("\\", "/") for f in initial_files}
-    created: set[str] = set()
-    pending: dict[str, Step] = {}
-    order: list[str] = []
-    checks = 0
+    calls = _Calls(cwd, initial_files)
     for ev in _active_branch(entries):
         if ev.get("type") != "message":
             continue
         msg = ev.get("message") or {}
-        role = msg.get("role")
         content = msg.get("content")
-        if role == "assistant":
-            usage = msg.get("usage") or {}
-            tok = int(usage["output"]) if usage.get("output") is not None else None
-            if not isinstance(content, list):
-                continue
+        if msg.get("role") == "assistant" and isinstance(content, list):
+            tok = (msg.get("usage") or {}).get("output")
             for b in content:
-                if not isinstance(b, dict) or b.get("type") != "toolCall":
-                    continue
-                name, inp = b.get("name", ""), b.get("arguments") or {}
-                if name.startswith("mcp__checkagent"):
-                    checks += 1
-                    continue
-                act, target, cmd = _classify(name, inp, cwd, known, created)
-                if not act or b.get("id") in pending:
-                    continue
-                raw = f"{name} {json.dumps(inp, ensure_ascii=False)}"[:300]
-                pending[b["id"]] = Step(action=act, target=target, raw=raw, tokens=tok, command=cmd)
-                tok = None          # one message's tokens count once, however many calls it makes
-                order.append(b["id"])
-        elif role == "toolResult" and msg.get("toolCallId") in pending:
-            _apply_result(pending[msg["toolCallId"]], _result_text(msg.get("content")), bool(msg.get("isError")), cwd)
-    steps = [pending[i] for i in order]
-    if end_with_submit:
-        steps.append(Step(action="submit", raw="(end of session)"))
-    return steps, {"checks": checks, "cwd": cwd}
+                if isinstance(b, dict) and b.get("type") == "toolCall" and calls.start(b.get("id"), b.get("name", ""), b.get("arguments") or {}, tok):
+                    tok = None          # one message's tokens count once, however many calls it makes
+        elif msg.get("role") == "toolResult":
+            calls.finish(msg.get("toolCallId"), _result_text(content), bool(msg.get("isError")))
+    return calls.steps(end_with_submit), {"checks": calls.checks, "cwd": cwd}
 
 
 def parse_json_events(lines, initial_files=(), end_with_submit: bool = True) -> tuple[list[Step], dict]:
@@ -189,38 +183,18 @@ def parse_json_events(lines, initial_files=(), end_with_submit: bool = True) -> 
     the tool calls, as in the session parser."""
     entries = _read(lines)
     cwd = next((e.get("cwd") for e in entries if e.get("type") == "session" and e.get("cwd")), None)
-    known = {str(f).replace("\\", "/") for f in initial_files}
-    created: set[str] = set()
-    pending: dict[str, Step] = {}
-    order: list[str] = []
-    checks = 0
+    calls = _Calls(cwd, initial_files)
     tok = None  # usage.output of the last assistant message_end
     for ev in entries:
         t = ev.get("type")
         if t == "message_end" and isinstance(ev.get("message"), dict) and ev["message"].get("role") == "assistant":
-            usage = ev["message"].get("usage") or {}
-            tok = int(usage["output"]) if usage.get("output") is not None else None
+            tok = (ev["message"].get("usage") or {}).get("output")
         elif t == "tool_execution_start":
-            name = ev.get("toolName", "")
-            inp = ev.get("args") or {}
-            if name.startswith("mcp__checkagent"):
-                checks += 1
-                continue
-            act, target, cmd = _classify(name, inp, cwd, known, created)
-            if not act or ev.get("toolCallId") in pending:
-                continue
-            pending[ev["toolCallId"]] = Step(
-                action=act, target=target, raw=f"{name} {json.dumps(inp, ensure_ascii=False)}"[:300],
-                tokens=tok, command=cmd)
-            tok = None
-            order.append(ev["toolCallId"])
-        elif t == "tool_execution_end" and ev.get("toolCallId") in pending:
-            result = ev.get("result") or {}
-            _apply_result(pending[ev["toolCallId"]], _result_text(result.get("content")), bool(ev.get("isError")), cwd)
-    steps = [pending[i] for i in order]
-    if end_with_submit:
-        steps.append(Step(action="submit", raw="(end of session)"))
-    return steps, {"checks": checks, "cwd": cwd}
+            if calls.start(ev.get("toolCallId"), ev.get("toolName", ""), ev.get("args") or {}, tok):
+                tok = None
+        elif t == "tool_execution_end":
+            calls.finish(ev.get("toolCallId"), _result_text((ev.get("result") or {}).get("content")), bool(ev.get("isError")))
+    return calls.steps(end_with_submit), {"checks": calls.checks, "cwd": cwd}
 
 
 class PiAdapter(Adapter):

@@ -120,3 +120,15 @@ def test_line_separator_inside_a_string_does_not_split_the_line(tmp_path):
                  {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "echo a\u2028b"}}]})]
     f.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines), encoding="utf-8")
     assert [s.token for s in PiAdapter().parse(f)] == ["other", "submit"]
+
+
+def test_shell_edits_are_edits():
+    """The same rules as the other agents: see tests/test_shell_edits.py."""
+    def run(cmd, text, err):
+        return [s.token for s in parse_events([{"type": "session", "version": 3, "id": "s", "cwd": "/p"},
+            _entry("a", None, {"role": "assistant", "content": [{"type": "toolCall", "id": "c", "name": "bash", "arguments": {"command": cmd}}]}),
+            _entry("r", "a", {"role": "toolResult", "toolCallId": "c", "content": [{"type": "text", "text": text}], "isError": err})],
+            end_with_submit=False)[0]]
+    assert run("sed -i 's/a/b/' a.py && pytest -q", "1 failed", True) == ["edit", "run_tests!"]
+    assert run("sed -i 's/a/b/' no.py", "sed: can't read no.py: No such file or directory", True) == ["edit!"]
+    assert run("pytest -q > out.log", "", False) == ["run_tests"]
