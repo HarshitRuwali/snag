@@ -19,9 +19,17 @@ const mod = await import(ext);
 const on = {}, notes = [], out = [];
 mod.default({ on: (name, f) => { on[name] = f; } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The setup runs in the background as a chain of child processes: it is over when none has run for a while.
+async function settled() {
+  const end = Date.now() + 90_000;
+  for (let idle = 0; idle < 10; await sleep(20)) {
+    if (Date.now() > end) throw new Error("the setup did not finish");
+    idle = process.getActiveResourcesInfo().includes("ProcessWrap") ? 0 : idle + 1;
+  }
+}
 for (const t of JSON.parse(turns)) {
   const ctx = { cwd: "/p", sessionManager: { getSessionFile: () => t.file }, ui: { notify: (m) => notes.push(m) } };
-  if (t.start) { await on.session_start({}, ctx); await sleep(t.wait); continue; }
+  if (t.start) { await on.session_start({}, ctx); await settled(); continue; }
   const r = await on.turn_end({ toolResults: Array(t.calls).fill({}), entries: [{ type: "custom", customType: "other" }] }, ctx);
   out.push(r ? r.entries : null);
 }
@@ -58,14 +66,13 @@ def drive(tmp_path, turns, **env):
     return json.loads(r.stdout)
 
 
-def start(wait=6000):
-    return {"start": True, "wait": wait}
+START = {"start": True}
 
 
 def test_the_agent_gets_the_warning_once(tmp_path):
     one, two = session(tmp_path / "s.jsonl", BAD), tmp_path / "s2.jsonl"
     session(two, BAD, BAD)
-    r = drive(tmp_path, [start(), {"file": one, "calls": 1}, {"file": str(two), "calls": 1}, {"file": str(two), "calls": 1}],
+    r = drive(tmp_path, [START, {"file": one, "calls": 1}, {"file": str(two), "calls": 1}, {"file": str(two), "calls": 1}],
               SNAG_PYTHON=sys.executable)
     quiet, warned, again = r["out"]
     assert quiet is None and again is None
@@ -78,7 +85,7 @@ def test_the_agent_gets_the_warning_once(tmp_path):
 
 def test_a_warning_earlier_in_the_same_turn_is_not_lost(tmp_path):
     f = session(tmp_path / "s.jsonl", BAD, BAD, READ)
-    r = drive(tmp_path, [start(), {"file": f, "calls": 3}], SNAG_PYTHON=sys.executable)
+    r = drive(tmp_path, [START, {"file": f, "calls": 3}], SNAG_PYTHON=sys.executable)
     assert "2 failed edits in a row" in r["out"][0][1]["content"]
 
 
@@ -97,11 +104,11 @@ def test_a_machine_without_the_environment_gets_one(tmp_path):
     py = '"$HOME/.snag/venv/bin/python"'
     path = fake_uv(tmp_path, f"""echo "$@" >> "$HOME/uv.log"
 if [ "$1" = venv ]; then mkdir -p "$HOME/.snag/venv/bin"; printf '#!/bin/sh\\nexit 1\\n' > {py}
-else printf '#!/bin/sh\\nexec {sys.executable} "$@"\\n' > {py}; fi
+else printf '#!/bin/sh\\nexec "{sys.executable}" "$@"\\n' > {py}; fi
 chmod +x {py}
 """)
     f = session(tmp_path / "s.jsonl", BAD, BAD)
-    r = drive(tmp_path, [start(), {"file": f, "calls": 1}], PATH=path)
+    r = drive(tmp_path, [START, {"file": f, "calls": 1}], PATH=path)
     calls = (tmp_path / "home" / "uv.log").read_text().splitlines()
     assert [c.split()[0] for c in calls] == ["venv", "pip"] and "requirements.txt" in calls[1]
     assert "2 failed edits in a row" in r["out"][0][1]["content"]
@@ -110,6 +117,6 @@ chmod +x {py}
 
 def test_a_failed_install_says_so(tmp_path):
     f = session(tmp_path / "s.jsonl", BAD, BAD)
-    r = drive(tmp_path, [start(), {"file": f, "calls": 1}], PATH=fake_uv(tmp_path, "exit 1\n"))
+    r = drive(tmp_path, [START, {"file": f, "calls": 1}], PATH=fake_uv(tmp_path, "exit 1\n"))
     assert r["out"] == [None]
     assert len(r["notes"]) == 1 and "Snag is off" in r["notes"][0] and "no venv here" in r["notes"][0]
